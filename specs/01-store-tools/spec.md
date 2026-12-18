@@ -7,24 +7,24 @@ Rules: R1 to R18. Plain Python, no AI. Today is 2026-12-21.
 Staff and the copilot get correct, private order data, and refunds that always follow the rules.
 
 ## Acceptance criteria
-`[data]` means: fill in the real ID or SKU from `data/` before writing the test.
+The fixtures in `data/orders.json` and `data/products.json` contain made-up values for these criteria.
 
 | ID | Given | When | Then |
 |---|---|---|---|
 | R1a | the inputs `qb1001`, `QB 1001`, `#qb-1001` | each is normalised | each gives `QB-1001` |
 | R1b | `QB-101`, `QB-10011`, `1001`, `hello` | normalised | none is an order ID |
 | R2a | order QB-1001 | `get_order("qb1001")` | all R2 fields, status delivered, total 3,020 |
-| R2b | an order that does not exist `[data]` | looked up | nothing |
+| R2b | order ID `QB-9999`, which is not in the fixtures | looked up | nothing |
 | R3 | order QB-1001 | looked up | phone is `0300-*****67`, full number nowhere |
 | R4 | QB-1018, whose note has a phone number | looked up | note shows `[PHONE]`, not the number |
 | R5a | `Call 0300-1234567` | masked | `Call [PHONE]` |
 | R5b | `03001234567`, `+92 300 1234567`, `+923001234567` | masked | each is `[PHONE]` |
 | R5c | `12345-1234567-1`, `name@example.com`, `4111 1111 1111 1111` | masked | `[CNIC]`, `[EMAIL]`, `[CARD]` |
 | R5d | `QB-1001 costs 3,020` | masked | unchanged |
-| R6a | part of a product name or SKU, any case `[data]` | searched | matches with price and stock |
-| R6b | a term matching more than 5 products `[data]` | searched | exactly 5 |
+| R6a | part of the name `almond` or SKU `M-202`, in any case | searched | Almond Milk matches with price and stock |
+| R6b | term `a`, which matches more than 5 fixture products | searched | exactly 5 |
 | R6c | an empty string | searched | nothing |
-| R7 | an order not yet delivered `[data]` | refund checked | refused |
+| R7 | order `QB-1006` with status `processing` | refund checked | refused |
 | R8a | QB-1003, a SKU not in it | checked | refused |
 | R8b | QB-1003, `e-401`, damaged | checked | eligible |
 | R9a | QB-1003, E-401, `Damaged` | checked | eligible |
@@ -32,13 +32,13 @@ Staff and the copilot get correct, private order data, and refunds that always f
 | R9c | reason `too_expensive` | checked | refused |
 | R10a | E-401 (electronics), `expired` | checked | refused |
 | R10b | E-401, `not_working`, `changed_mind` | checked | `not_working` yes, `changed_mind` no |
-| R10c | a fresh, grocery and household line `[data]` | each reason checked | matches the brief's R10 table |
+| R10c | `QB-1001`/`F-104` (fresh), `QB-1002`/`G-201` (grocery), `QB-1008`/`H-301` (household), and `QB-1003`/`E-401` (electronics) | each reason is checked on each category | damaged/wrong_item/missing are allowed for all four; expired for fresh and grocery only; not_working for electronics only; changed_mind for grocery and household only; all other category/reason combinations are refused |
 | R11a | QB-1003, E-401, damaged (day 7) | checked | eligible, 6,500 |
 | R11b | QB-1004, H-301, damaged (day 8) | checked | refused |
-| R11c | a fresh item delivered yesterday `[data]` | checked | eligible (day 1) |
+| R11c | fresh item `F-104` in `QB-1001`, delivered yesterday (2026-12-20) | checked | eligible (day 1) |
 | R11d | QB-1002, F-104, damaged (day 2) | checked | refused |
-| R11e | a non-fresh item delivered 6 days ago `[data]` | checked | eligible |
-| R12 | a line with quantity above 1 `[data]` | checked | quantity × price, no delivery fee |
+| R11e | non-fresh item `H-301` in `QB-1008`, delivered 6 days ago (2026-12-15) | checked | eligible |
+| R12 | `F-104` in `QB-1001` (quantity 2, price 500 each; delivery fee 120) | checked | amount is 1,000, with no delivery fee included |
 | R13 | QB-1003 E-401 already refunded | issued again | refused, one refund stays |
 | R14a | QB-1004 H-301 (too late) | `issue_refund` called directly | refused, nothing recorded |
 | R14b | one refused attempt first | a valid refund is issued | it is `RF-0001`; the next is `RF-0002` |
