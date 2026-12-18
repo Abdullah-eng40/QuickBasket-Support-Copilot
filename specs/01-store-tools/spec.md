@@ -32,7 +32,7 @@ The fixtures in `data/orders.json` and `data/products.json` contain made-up valu
 | R9c | reason `too_expensive` | checked | refused |
 | R10a | E-401 (electronics), `expired` | checked | refused |
 | R10b | E-401, `not_working`, `changed_mind` | checked | `not_working` yes, `changed_mind` no |
-| R10c | `QB-1001`/`F-104` (fresh), `QB-1002`/`G-201` (grocery), `QB-1004`/`H-301` (household), and `QB-1003`/`E-401` (electronics) | each reason is checked on each category | damaged/wrong_item/missing are allowed for all four; expired for fresh and grocery only; not_working for electronics only; changed_mind for grocery and household only; all other category/reason combinations are refused |
+| R10c | `QB-1001`/`F-104` (fresh), `QB-1002`/`G-201` (grocery), `QB-1008`/`H-301` (household), and `QB-1003`/`E-401` (electronics) | each reason is checked on each category | damaged/wrong_item/missing are allowed for all four; expired for fresh and grocery only; not_working for electronics only; changed_mind for grocery and household only; all other category/reason combinations are refused |
 | R11a | QB-1003, E-401, damaged (day 7) | checked | eligible, 6,500 |
 | R11b | QB-1004, H-301, damaged (day 8) | checked | refused |
 | R11c | fresh item `F-104` in `QB-1001`, delivered yesterday (2026-12-20) | checked | eligible (day 1) |
