@@ -12,4 +12,4 @@ Each task takes 30 minutes or less.
 - [x] **8. `check_refund`** (R7 to R13). Done when: R7 to R12 tests pass.
 - [x] **9. `issue_refund`** (R13, R14). Done when: R13 and R14 tests pass.
 - [x] **10. `create_ticket`** (R15 to R18). Done when: all tests pass.
-- [ ] **11. Try it by hand** (guide Part 7). Done when: every expected result matches.
+- [x] **11. Try it by hand** (guide Part 7). Done when: every expected result matches.
