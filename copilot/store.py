@@ -135,6 +135,49 @@ class Store:
         self._refunded_lines.add((normalized_id, normalized_sku))
         return {"success": True, **refund}
 
+    def create_ticket(
+        self,
+        summary: str,
+        category: str,
+        priority: str,
+        order_id: str | None = None,
+    ) -> dict[str, Any]:
+        """Create a numbered support ticket after validating all supplied fields."""
+        categories = {
+            "order_status",
+            "refund",
+            "delivery_problem",
+            "product_question",
+            "complaint",
+            "other",
+        }
+        priorities = {"low", "normal", "high", "urgent"}
+        if not 1 <= len(summary) <= 200:
+            return {"success": False, "ticket_id": None, "reason": "Summary must be 1 to 200 characters."}
+        if category not in categories:
+            return {"success": False, "ticket_id": None, "reason": "Unknown ticket category."}
+        if priority not in priorities:
+            return {"success": False, "ticket_id": None, "reason": "Unknown ticket priority."}
+
+        normalized_id: str | None = None
+        if order_id is not None:
+            normalized_id = normalize_order_id(order_id)
+            if normalized_id is None or not any(
+                order.get("id") == normalized_id for order in self._orders
+            ):
+                return {"success": False, "ticket_id": None, "reason": "Order does not exist."}
+
+        ticket_id = f"T-{len(self.tickets) + 1:04d}"
+        ticket = {
+            "ticket_id": ticket_id,
+            "summary": summary,
+            "category": category,
+            "priority": priority,
+            "order_id": normalized_id,
+        }
+        self.tickets.append(ticket)
+        return {"success": True, **ticket}
+
     @staticmethod
     def _mask_phone(phone: str) -> str:
         digits = re.sub(r"\D", "", phone)
