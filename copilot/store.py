@@ -107,6 +107,34 @@ class Store:
     def _refund_refusal(reason: str) -> dict[str, Any]:
         return {"eligible": False, "amount": 0, "reason": reason}
 
+    def issue_refund(self, order_id: str, sku: str, reason: str) -> dict[str, Any]:
+        """Recheck eligibility and record a refund only when every rule passes."""
+        check = self.check_refund(order_id, sku, reason)
+        if not check["eligible"]:
+            return {"success": False, "refund_id": None, "reason": check["reason"]}
+
+        normalized_id = normalize_order_id(order_id)
+        if normalized_id is None:
+            return {"success": False, "refund_id": None, "reason": "Invalid order ID."}
+
+        order = next(item for item in self._orders if item.get("id") == normalized_id)
+        normalized_sku = sku.strip().casefold()
+        line = next(
+            item for item in order.get("items", [])
+            if str(item.get("sku", "")).casefold() == normalized_sku
+        )
+        refund_id = f"RF-{len(self.refunds) + 1:04d}"
+        refund = {
+            "refund_id": refund_id,
+            "order_id": normalized_id,
+            "sku": str(line["sku"]),
+            "amount": check["amount"],
+            "reason": reason,
+        }
+        self.refunds.append(refund)
+        self._refunded_lines.add((normalized_id, normalized_sku))
+        return {"success": True, **refund}
+
     @staticmethod
     def _mask_phone(phone: str) -> str:
         digits = re.sub(r"\D", "", phone)
