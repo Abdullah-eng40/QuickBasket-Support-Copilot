@@ -3,7 +3,7 @@
 Each task takes 30 minutes or less.
 
 - [x] **1. Fill the `[data]` gaps** (all). Done when: no `[data]` is left in the spec.
-- [ ] **2. Tests: privacy and orders** (R1 to R6). Done when: one test per criterion, all failing.
+- [x] **2. Tests: privacy and orders** (R1 to R6). Done when: one test per criterion, all failing.
 - [ ] **3. Tests: refunds** (R7 to R14). Done when: same.
 - [ ] **4. Tests: tickets and stores** (R15 to R18). Done when: same.
 - [ ] **5. `mask_pii`** (R5). Done when: R5 tests pass.
