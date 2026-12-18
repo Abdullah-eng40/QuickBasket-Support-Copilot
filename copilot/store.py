@@ -1,8 +1,10 @@
 import json
 import re
+from datetime import date
 from pathlib import Path
 from typing import Any
 
+from copilot.config import store_today
 from copilot.safety import mask_pii
 
 
@@ -58,6 +60,52 @@ class Store:
             or normalized_query in str(product.get("sku", "")).casefold()
         ]
         return matches[:5]
+
+    def check_refund(self, order_id: str, sku: str, reason: str) -> dict[str, Any]:
+        """Check delivery, line, reason, time limit, and prior refund rules."""
+        normalized_id = normalize_order_id(order_id)
+        order = next((item for item in self._orders if item.get("id") == normalized_id), None)
+        if order is None or order.get("status", "").casefold() != "delivered":
+            return self._refund_refusal("Order is not delivered or does not exist.")
+
+        normalized_sku = sku.strip().casefold()
+        line = next(
+            (item for item in order.get("items", []) if str(item.get("sku", "")).casefold() == normalized_sku),
+            None,
+        )
+        if line is None:
+            return self._refund_refusal("SKU is not in this order.")
+
+        normalized_reason = re.sub(r"[\s-]+", "_", reason.strip().casefold())
+        category = str(line.get("category", "")).casefold()
+        allowed_reasons = {
+            "fresh": {"damaged", "wrong_item", "missing", "expired"},
+            "grocery": {"damaged", "wrong_item", "missing", "expired", "changed_mind"},
+            "household": {"damaged", "wrong_item", "missing", "changed_mind"},
+            "electronics": {"damaged", "wrong_item", "missing", "not_working"},
+        }
+        if normalized_reason not in allowed_reasons.get(category, set()):
+            return self._refund_refusal("Reason is not eligible for this product category.")
+
+        line_key = (str(order["id"]), str(line["sku"]).casefold())
+        if line_key in self._refunded_lines:
+            return self._refund_refusal("This order line has already been refunded.")
+
+        delivered_value = order.get("delivered_date")
+        if not delivered_value:
+            return self._refund_refusal("Delivery date is unavailable.")
+        delivered_date = date.fromisoformat(str(delivered_value))
+        days_since_delivery = (store_today() - delivered_date).days
+        max_days = 1 if category == "fresh" else 7
+        if days_since_delivery > max_days:
+            return self._refund_refusal("Refund window has passed.")
+
+        amount = int(line["quantity"]) * int(line["price"])
+        return {"eligible": True, "amount": amount, "reason": "Eligible for refund."}
+
+    @staticmethod
+    def _refund_refusal(reason: str) -> dict[str, Any]:
+        return {"eligible": False, "amount": 0, "reason": reason}
 
     @staticmethod
     def _mask_phone(phone: str) -> str:

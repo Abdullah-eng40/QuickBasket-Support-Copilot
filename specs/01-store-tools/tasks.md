@@ -9,7 +9,7 @@ Each task takes 30 minutes or less.
 - [x] **5. `mask_pii`** (R5). Done when: R5 tests pass.
 - [x] **6. `normalize_order_id`, `get_order`** (R1 to R4). Done when: R1 to R4 tests pass.
 - [x] **7. `find_products`** (R6). Done when: R6 tests pass.
-- [ ] **8. `check_refund`** (R7 to R13). Done when: R7 to R12 tests pass.
+- [x] **8. `check_refund`** (R7 to R13). Done when: R7 to R12 tests pass.
 - [ ] **9. `issue_refund`** (R13, R14). Done when: R13 and R14 tests pass.
 - [ ] **10. `create_ticket`** (R15 to R18). Done when: all tests pass.
 - [ ] **11. Try it by hand** (guide Part 7). Done when: every expected result matches.
