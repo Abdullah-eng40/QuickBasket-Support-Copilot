@@ -27,6 +27,16 @@ def _issue_refund(store: Any, order_id: str, sku: str, reason: str) -> Any:
     return store.issue_refund(order_id, sku, reason)
 
 
+def _create_ticket(
+    store: Any,
+    summary: str,
+    category: str = "other",
+    priority: str = "normal",
+    order_id: str | None = None,
+) -> Any:
+    return store.create_ticket(summary, category, priority, order_id)
+
+
 def test_R5a_masks_a_formatted_phone_number() -> None:
     assert _mask_pii("Call 0300-1234567") == "Call [PHONE]"
 
@@ -286,3 +296,68 @@ def test_R14b_refused_attempt_does_not_consume_refund_number() -> None:
     assert refused["success"] is False
     assert first["refund_id"] == "RF-0001"
     assert second["refund_id"] == "RF-0002"
+
+
+def test_R15a_accepts_summary_lengths_one_and_two_hundred_only() -> None:
+    store = _store()
+
+    empty = _create_ticket(store, "")
+    one_character = _create_ticket(store, "x")
+    two_hundred_characters = _create_ticket(store, "x" * 200)
+    two_hundred_one_characters = _create_ticket(store, "x" * 201)
+
+    assert empty["success"] is False
+    assert one_character["success"] is True
+    assert two_hundred_characters["success"] is True
+    assert two_hundred_one_characters["success"] is False
+    assert len(store.tickets) == 2
+
+
+def test_R15b_refuses_unknown_order_without_creating_ticket() -> None:
+    store = _store()
+
+    result = _create_ticket(store, "Please check this order", order_id="QB-9999")
+
+    assert result["success"] is False
+    assert store.tickets == []
+
+
+def test_R15c_accepts_ticket_without_an_order_id() -> None:
+    store = _store()
+
+    result = _create_ticket(store, "Please help with my question")
+
+    assert result["success"] is True
+    assert store.tickets[0]["order_id"] is None
+
+
+def test_R16_refuses_unknown_ticket_category_or_priority() -> None:
+    store = _store()
+
+    invalid_category = _create_ticket(store, "Need support", category="returns")
+    invalid_priority = _create_ticket(store, "Need support", priority="critical")
+
+    assert invalid_category["success"] is False
+    assert invalid_priority["success"] is False
+    assert store.tickets == []
+
+
+def test_R17_numbers_valid_tickets_sequentially() -> None:
+    store = _store()
+
+    first = _create_ticket(store, "First support request")
+    second = _create_ticket(store, "Second support request")
+
+    assert first["ticket_id"] == "T-0001"
+    assert second["ticket_id"] == "T-0002"
+
+
+def test_R18_each_store_starts_with_its_own_empty_tickets_and_refunds() -> None:
+    first_store = _store()
+    second_store = _store()
+
+    _create_ticket(first_store, "Support request")
+    _issue_refund(first_store, "QB-1001", "F-104", "damaged")
+
+    assert second_store.tickets == []
+    assert second_store.refunds == []
