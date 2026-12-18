@@ -1,0 +1,12 @@
+[
+  {"sku": "F-104", "name": "Fresh Milk", "category": "fresh", "price": 500, "in_stock": true},
+  {"sku": "G-201", "name": "Grocery Apples", "category": "grocery", "price": 475, "in_stock": true},
+  {"sku": "E-401", "name": "Electric Kettle", "category": "electronics", "price": 6500, "in_stock": false},
+  {"sku": "H-301", "name": "Household Cleaner", "category": "household", "price": 900, "in_stock": true},
+  {"sku": "M-202", "name": "Almond Milk", "category": "grocery", "price": 650, "in_stock": true},
+  {"sku": "P-203", "name": "Pasta", "category": "grocery", "price": 300, "in_stock": true},
+  {"sku": "B-111", "name": "Banana Chips", "category": "grocery", "price": 250, "in_stock": false},
+  {"sku": "G-222", "name": "Granola", "category": "grocery", "price": 800, "in_stock": true},
+  {"sku": "H-312", "name": "Shampoo", "category": "household", "price": 700, "in_stock": true},
+  {"sku": "R-111", "name": "Basmati Rice", "category": "grocery", "price": 1200, "in_stock": true}
+]
