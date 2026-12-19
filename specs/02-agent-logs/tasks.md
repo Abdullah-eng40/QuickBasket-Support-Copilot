@@ -4,7 +4,7 @@
 - [x] **2. Tests: agent** (R24 to R29). Done when: same.
 - [x] **3. `log_event`** (L1, L2, L4). Done when: those tests pass.
 - [x] **4. `summarize_logs`** (L7). Done when: the L7 test passes.
-- [ ] **5. Tools and `build_agent`** (R24, R29). Done when: R24 and R29 tests pass.
+- [x] **5. Tools and `build_agent`** (R24, R29). Done when: R24 and R29 tests pass.
 - [ ] **6. System prompt and memory** (R25, R26). Done when: those tests pass.
 - [ ] **7. Log middleware and tool errors** (L3, L5, R28). Done when: those tests pass.
 - [ ] **8. `chat` command** (R27). Done when: R27 tests pass.

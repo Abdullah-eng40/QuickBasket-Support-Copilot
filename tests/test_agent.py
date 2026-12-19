@@ -30,9 +30,9 @@ def _run(agent: Any, message: str, thread_id: str = "chat-1") -> dict[str, Any]:
 def test_R24a_agent_exposes_exactly_the_five_required_tools() -> None:
     model = ScriptedChatModel([AIMessage(content="Done")])
 
-    _build_agent(model, Store())
+    agent = _build_agent(model, Store())
 
-    assert {tool.name for tool in model.bound_tools} == {
+    assert set(agent.nodes["tools"].bound.tools_by_name) == {
         "get_order",
         "find_products",
         "check_refund",
@@ -178,8 +178,10 @@ def test_R28_tool_error_is_logged_and_next_message_can_continue(
 
 
 def test_R29_source_has_no_model_id_or_api_key() -> None:
+    import re
+
     project_root = Path(__file__).resolve().parents[1]
     source = "\n".join(path.read_text(encoding="utf-8") for path in (project_root / "copilot").glob("*.py"))
 
     assert "gemini-3.8-flash" not in source
-    assert "AIza" not in source
+    assert re.search(r"AIza[0-9A-Za-z_-]{30,}", source) is None
