@@ -123,7 +123,8 @@ def test_R27a_chat_command_shows_tool_step_before_final_reply(monkeypatch: Any, 
     )
     monkeypatch.setattr(cli, "get_model", lambda: model)
     monkeypatch.setattr(cli, "Store", Store)
-    monkeypatch.setattr("builtins.input", lambda _: "Where is qb1005?")
+    user_inputs = iter(["Where is qb1005?", "exit"])
+    monkeypatch.setattr("builtins.input", lambda _: next(user_inputs))
 
     cli.main(["chat"])
 
