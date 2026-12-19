@@ -8,5 +8,5 @@
 - [x] **6. System prompt and memory** (R25, R26). Done when: those tests pass.
 - [x] **7. Log middleware and tool errors** (L3, L5, R28). Done when: those tests pass.
 - [x] **8. `chat` command** (R27). Done when: R27 tests pass.
-- [ ] **9. `logs` command** (L8, L6 format). Done when: all tests pass.
+- [x] **9. `logs` command** (L8, L6 format). Done when: all tests pass.
 - [ ] **10. Try it by hand** (guide Part 7). Done when: the chat behaves as listed and the log has no personal data.

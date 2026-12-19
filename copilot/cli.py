@@ -1,12 +1,16 @@
 import argparse
+import json
+import os
 import uuid
 from collections.abc import Sequence
+from pathlib import Path
 from typing import Any
 
 from langchain_core.messages import AIMessage, HumanMessage, ToolMessage
 
 from copilot.agent import build_agent
 from copilot.config import get_model
+from copilot.logs import summarize_logs
 from copilot.store import Store
 
 
@@ -57,12 +61,55 @@ def _chat() -> None:
             _print_stream_step(update)
 
 
+def _read_log_records(log_path: Path) -> list[dict[str, Any]]:
+    if not log_path.exists():
+        return []
+
+    records: list[dict[str, Any]] = []
+    with log_path.open(encoding="utf-8") as log_file:
+        for line in log_file:
+            try:
+                record = json.loads(line)
+            except json.JSONDecodeError:
+                continue
+            if isinstance(record, dict):
+                records.append(record)
+    return records
+
+
+def _logs(last: int | None) -> None:
+    log_path = Path(os.getenv("COPILOT_LOG_PATH", "logs/copilot.jsonl"))
+    summary = summarize_logs(log_path)
+    print("Log summary:")
+    print(json.dumps(summary, indent=2, ensure_ascii=False))
+
+    if last is None:
+        return
+    if last < 0:
+        raise ValueError("--last must be zero or a positive number.")
+
+    print(f"Recent log entries (up to {last}):")
+    for record in _read_log_records(log_path)[-last:] if last else []:
+        timestamp = record.get("time", "unknown time")
+        level = record.get("level", "unknown level")
+        event = record.get("event", "unknown event")
+        chat_id = record.get("chat_id", "unknown")
+        details = {key: value for key, value in record.items() if key not in {"time", "level", "event", "chat_id"}}
+        rendered_details = json.dumps(details, ensure_ascii=False)
+        print(f"{timestamp} [{level}] {event} chat={chat_id} {rendered_details}")
+
+
 def main(argv: Sequence[str] | None = None) -> None:
     parser = argparse.ArgumentParser(prog="copilot")
-    parser.add_argument("command", choices=("chat",))
+    subparsers = parser.add_subparsers(dest="command", required=True)
+    subparsers.add_parser("chat", help="start an interactive support chat")
+    logs_parser = subparsers.add_parser("logs", help="summarize recent support activity")
+    logs_parser.add_argument("--last", type=int, help="show this many most recent log entries")
     args = parser.parse_args(argv)
     if args.command == "chat":
         _chat()
+    elif args.command == "logs":
+        _logs(args.last)
 
 
 if __name__ == "__main__":

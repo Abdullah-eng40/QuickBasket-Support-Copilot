@@ -187,3 +187,11 @@ def test_L8_logs_command_shows_summary_and_recent_lines(tmp_path: Path) -> None:
     assert "messages_in" in summary.stdout
     assert "message_in" in recent.stdout
     assert "Test entry" in recent.stdout
+
+
+def test_L8_logs_command_shows_zero_summary_when_file_is_missing(tmp_path: Path) -> None:
+    project_root = Path(__file__).resolve().parents[1]
+    result = _run_logs_command(project_root, tmp_path / "missing.jsonl", [])
+
+    assert result.returncode == 0
+    assert '"messages_in": 0' in result.stdout
