@@ -6,6 +6,7 @@ from langchain.tools import tool
 from langgraph.checkpoint.memory import InMemorySaver
 
 from copilot.config import store_today
+from copilot.logs import LogMiddleware
 
 
 def build_agent(
@@ -66,5 +67,6 @@ Behavior:
         model=model,
         tools=tools,
         system_prompt=system_prompt,
+        middleware=[LogMiddleware()],
         checkpointer=checkpointer if checkpointer is not None else InMemorySaver(),
     )

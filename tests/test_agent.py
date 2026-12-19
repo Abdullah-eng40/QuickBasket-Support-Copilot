@@ -177,6 +177,26 @@ def test_R28_tool_error_is_logged_and_next_message_can_continue(
     assert summarize_logs(tmp_path / "copilot.jsonl")["errors"] >= 1
 
 
+def test_L3_and_L5_agent_run_logs_messages_and_tool_call(tmp_path: Path, monkeypatch: Any) -> None:
+    import json
+
+    monkeypatch.setenv("COPILOT_LOG_PATH", str(tmp_path / "copilot.jsonl"))
+    model = ScriptedChatModel(
+        [_tool_call("get_order", {"order_id": "QB-1005"}, "call-1"), AIMessage(content="Order found.")]
+    )
+    agent = _build_agent(model, Store())
+
+    _run(agent, "Where is QB-1005?", thread_id="logging-chat")
+
+    events = [json.loads(line) for line in (tmp_path / "copilot.jsonl").read_text(encoding="utf-8").splitlines()]
+    assert [event["event"] for event in events] == ["message_in", "tool_call", "message_out"]
+    tool_event = events[1]
+    assert tool_event["tool"] == "get_order"
+    assert tool_event["inputs"] == {"order_id": "QB-1005"}
+    assert tool_event["success"] is True
+    assert tool_event["duration_ms"] >= 0
+
+
 def test_R29_source_has_no_model_id_or_api_key() -> None:
     import re
 
