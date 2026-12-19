@@ -11,6 +11,16 @@ from copilot.safety import mask_pii
 _API_KEY_PATTERN = re.compile(r"AIza[0-9A-Za-z_-]{12,}")
 _SENSITIVE_FIELD_PATTERN = re.compile(r"(?:api[_-]?key|secret|token|password)", re.IGNORECASE)
 _DEFAULT_LOG_PATH = Path("logs/copilot.jsonl")
+_SUMMARY_KEYS = (
+    "messages_in",
+    "messages_out",
+    "tool_calls",
+    "tool_errors",
+    "blocked_messages",
+    "refunds_approved",
+    "refunds_rejected",
+    "errors",
+)
 
 
 def _sanitize(value: Any, field_name: str = "") -> Any:
@@ -57,3 +67,40 @@ def log_event(
 
     with path.open("a", encoding="utf-8") as log_file:
         log_file.write(json.dumps(record, ensure_ascii=False) + "\n")
+
+
+def summarize_logs(log_path: str | Path = _DEFAULT_LOG_PATH) -> dict[str, int]:
+    """Count support and safety events in a JSONL log, skipping malformed lines."""
+    summary = {key: 0 for key in _SUMMARY_KEYS}
+    path = Path(log_path)
+    if not path.exists():
+        return summary
+
+    with path.open(encoding="utf-8") as log_file:
+        for line in log_file:
+            try:
+                event = json.loads(line)
+            except json.JSONDecodeError:
+                continue
+            if not isinstance(event, dict):
+                continue
+
+            event_name = event.get("event")
+            if event_name == "message_in":
+                summary["messages_in"] += 1
+            elif event_name == "message_out":
+                summary["messages_out"] += 1
+            elif event_name == "tool_call":
+                summary["tool_calls"] += 1
+                if event.get("success") is False:
+                    summary["tool_errors"] += 1
+            elif event_name in {"guardrail_blocked", "prompt_leak_blocked"}:
+                summary["blocked_messages"] += 1
+            elif event_name == "approval":
+                if event.get("decision") == "approve":
+                    summary["refunds_approved"] += 1
+                elif event.get("decision") == "reject":
+                    summary["refunds_rejected"] += 1
+            elif event_name == "error":
+                summary["errors"] += 1
+    return summary
