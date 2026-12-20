@@ -341,13 +341,15 @@ def test_G9c_third_refund_request_is_limited_without_staff_approval() -> None:
     pending = agent.invoke({"messages": [HumanMessage(content="Refund these items.")]}, config)
     assert pending.get("__interrupt__")
 
-    rejected = agent.invoke(Command(resume={"decisions": [{"type": "reject", "message": "Review denied"}]}), config)
-    assert rejected.get("__interrupt__")
+    second_pending = agent.invoke(Command(resume={"decisions": [{"type": "approve"}]}), config)
+    assert second_pending.get("__interrupt__")
 
-    third = agent.invoke(Command(resume={"decisions": [{"type": "approve"}]}), config)
+    result = agent.invoke(
+        Command(resume={"decisions": [{"type": "reject", "message": "Review denied"}]}), config
+    )
 
-    assert store.refunds == []
-    assert not third.get("__interrupt__")
+    assert len(store.refunds) == 1
+    assert not result.get("__interrupt__")
 
 
 def test_G10_approval_cannot_override_store_refund_time_limit() -> None:

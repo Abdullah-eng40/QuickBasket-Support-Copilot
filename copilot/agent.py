@@ -2,12 +2,18 @@ from typing import Any
 from pathlib import Path
 
 from langchain.agents import create_agent
+from langchain.agents.middleware import HumanInTheLoopMiddleware, ModelCallLimitMiddleware, ToolCallLimitMiddleware
 from langchain.tools import tool
 from langgraph.checkpoint.memory import InMemorySaver
 
 from copilot.config import store_today
 from copilot.logs import LogMiddleware
-from copilot.safety import InputGuardrailMiddleware, PersonalDataMiddleware
+from copilot.safety import (
+    ApprovalLogMiddleware,
+    InputGuardrailMiddleware,
+    PersonalDataMiddleware,
+    _refund_approval_is_pending,
+)
 
 
 def build_agent(
@@ -71,6 +77,21 @@ Behavior:
         model=model,
         tools=tools,
         system_prompt=system_prompt,
-        middleware=[LogMiddleware(), InputGuardrailMiddleware(store), PersonalDataMiddleware()],
+        middleware=[
+            LogMiddleware(),
+            InputGuardrailMiddleware(store),
+            PersonalDataMiddleware(),
+            ModelCallLimitMiddleware(run_limit=8, exit_behavior="end"),
+            ToolCallLimitMiddleware(tool_name="issue_refund", thread_limit=2, exit_behavior="continue"),
+            ApprovalLogMiddleware(),
+            HumanInTheLoopMiddleware(
+                interrupt_on={
+                    "issue_refund": {
+                        "allowed_decisions": ["approve", "reject"],
+                        "when": _refund_approval_is_pending,
+                    }
+                }
+            ),
+        ],
         checkpointer=checkpointer if checkpointer is not None else InMemorySaver(),
     )

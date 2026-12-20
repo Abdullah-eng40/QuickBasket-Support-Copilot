@@ -4,7 +4,7 @@ from typing import Any
 
 from langchain.agents.middleware import AgentMiddleware, hook_config
 from langchain.agents.middleware.types import AgentState
-from langchain_core.messages import AIMessage, HumanMessage, RemoveMessage
+from langchain_core.messages import AIMessage, HumanMessage, RemoveMessage, ToolMessage
 
 
 _BLOCKED_REPLY = "Sorry, I can't help with that. I can help with your QuickBasket orders, products, delivery and refunds."
@@ -180,3 +180,89 @@ class PersonalDataMiddleware(AgentMiddleware):
         if masked_content == reply.content:
             return None
         return {"messages": [AIMessage(content=masked_content, id=reply.id, tool_calls=reply.tool_calls)]}
+
+
+def _refund_approval_is_pending(request: Any) -> bool:
+    tool_call_id = request.tool_call.get("id")
+    thread_counts = request.state.get("thread_tool_call_count", {})
+    if thread_counts.get("issue_refund", 0) >= 2:
+        return False
+    return not any(
+        isinstance(message, ToolMessage) and message.tool_call_id == tool_call_id
+        for message in request.state.get("messages", [])
+    )
+
+
+class ApprovalLogMiddleware(AgentMiddleware):
+    """Log staff decisions made by the human-in-the-loop middleware."""
+
+    def __init__(self) -> None:
+        super().__init__()
+        self.logged_rejections: set[str] = set()
+
+    def wrap_tool_call(self, request: Any, handler: Any) -> Any:
+        tool_call_id = request.tool_call.get("id")
+        prior_result = next(
+            (
+                message
+                for message in request.state.get("messages", [])
+                if isinstance(message, ToolMessage) and message.tool_call_id == tool_call_id
+            ),
+            None,
+        )
+        if prior_result is not None:
+            return prior_result
+
+        result = handler(request)
+        if not isinstance(result, ToolMessage) or request.tool_call.get("name") != "issue_refund":
+            return result
+
+        content = str(result.content)
+        if not content.startswith("User rejected the tool call"):
+            decision = "approve"
+            reason = ""
+        else:
+            decision = "reject"
+            marker = " with reason: "
+            reason = content.split(marker, 1)[1] if marker in content else ""
+
+        from copilot.logs import log_event
+
+        execution_info = getattr(request.runtime, "execution_info", None)
+        chat_id = str(getattr(execution_info, "thread_id", None) or "unknown")
+        log_event(
+            "approval",
+            chat_id,
+            decision=decision,
+            reason=reason,
+            tool="issue_refund",
+            inputs=request.tool_call.get("args", {}),
+            log_path=os.getenv("COPILOT_LOG_PATH", "logs/copilot.jsonl"),
+        )
+        return result
+
+    def after_model(self, state: AgentState, runtime: Any) -> None:
+        from copilot.logs import log_event
+
+        execution_info = getattr(runtime, "execution_info", None)
+        chat_id = str(getattr(execution_info, "thread_id", None) or "unknown")
+        for message in state.get("messages", []):
+            if not isinstance(message, ToolMessage) or message.name != "issue_refund":
+                continue
+            if not str(message.content).startswith("User rejected the tool call"):
+                continue
+            tool_call_id = str(message.tool_call_id)
+            if tool_call_id in self.logged_rejections:
+                continue
+            self.logged_rejections.add(tool_call_id)
+            content = str(message.content)
+            marker = " with reason: "
+            reason = content.split(marker, 1)[1] if marker in content else ""
+            log_event(
+                "approval",
+                chat_id,
+                decision="reject",
+                reason=reason,
+                tool="issue_refund",
+                log_path=os.getenv("COPILOT_LOG_PATH", "logs/copilot.jsonl"),
+            )
