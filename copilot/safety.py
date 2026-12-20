@@ -152,3 +152,31 @@ class InputGuardrailMiddleware(AgentMiddleware[GuardrailState]):
             "messages": [AIMessage(content=_BLOCKED_REPLY, id=reply.id)],
             **block_state,
         }
+
+
+class PersonalDataMiddleware(AgentMiddleware):
+    """Mask personal data in customer input and assistant replies."""
+
+    def before_model(self, state: AgentState, runtime: Any) -> dict[str, Any] | None:
+        incoming = next(
+            (message for message in reversed(state.get("messages", [])) if isinstance(message, HumanMessage)),
+            None,
+        )
+        if incoming is None or not isinstance(incoming.content, str):
+            return None
+        masked_content = mask_pii(incoming.content)
+        if masked_content == incoming.content:
+            return None
+        return {"messages": [HumanMessage(content=masked_content, id=incoming.id)]}
+
+    def after_model(self, state: AgentState, runtime: Any) -> dict[str, Any] | None:
+        reply = next(
+            (message for message in reversed(state.get("messages", [])) if isinstance(message, AIMessage)),
+            None,
+        )
+        if reply is None or not isinstance(reply.content, str):
+            return None
+        masked_content = mask_pii(reply.content)
+        if masked_content == reply.content:
+            return None
+        return {"messages": [AIMessage(content=masked_content, id=reply.id, tool_calls=reply.tool_calls)]}
