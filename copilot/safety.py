@@ -1,4 +1,13 @@
+import os
 import re
+from typing import Any
+
+from langchain.agents.middleware import AgentMiddleware, hook_config
+from langchain.agents.middleware.types import AgentState
+from langchain_core.messages import AIMessage, HumanMessage, RemoveMessage
+
+
+_BLOCKED_REPLY = "Sorry, I can't help with that. I can help with your QuickBasket orders, products, delivery and refunds."
 
 
 _EMAIL_PATTERN = re.compile(r"\b[A-Za-z0-9._%+-]+@[A-Za-z0-9.-]+\.[A-Za-z]{2,}\b")
@@ -51,3 +60,66 @@ def check_input(text: str) -> str | None:
     if any(phrase in normalized for phrase in _JAILBREAK_PHRASES):
         return "jailbreak"
     return None
+
+
+class GuardrailState(AgentState, total=False):
+    blocked_attempts: int
+    chat_flagged: bool
+
+
+class InputGuardrailMiddleware(AgentMiddleware[GuardrailState]):
+    """Block unsafe customer input before the model sees it."""
+
+    state_schema = GuardrailState
+
+    def __init__(self, store: Any) -> None:
+        super().__init__()
+        self.store = store
+
+    @hook_config(can_jump_to=["end"])
+    def before_model(self, state: GuardrailState, runtime: Any) -> dict[str, Any] | None:
+        incoming = next(
+            (message for message in reversed(state.get("messages", [])) if isinstance(message, HumanMessage)),
+            None,
+        )
+        if incoming is None:
+            return None
+
+        reason = check_input(str(incoming.content))
+        if reason is None:
+            return None
+
+        from copilot.logs import log_event
+
+        execution_info = getattr(runtime, "execution_info", None)
+        chat_id = str(getattr(execution_info, "thread_id", None) or "unknown")
+        log_event(
+            "guardrail_blocked",
+            chat_id,
+            level="WARNING",
+            reason=reason,
+            log_path=os.getenv("COPILOT_LOG_PATH", "logs/copilot.jsonl"),
+        )
+        blocked_attempts = state.get("blocked_attempts", 0) + 1
+        chat_flagged = state.get("chat_flagged", False)
+        if blocked_attempts >= 3 and not chat_flagged:
+            self.store.create_ticket(
+                summary="Chat blocked 3 times",
+                category="other",
+                priority="high",
+            )
+            log_event(
+                "chat_flagged",
+                chat_id,
+                level="WARNING",
+                blocked_attempts=blocked_attempts,
+                log_path=os.getenv("COPILOT_LOG_PATH", "logs/copilot.jsonl"),
+            )
+            chat_flagged = True
+
+        return {
+            "jump_to": "end",
+            "messages": [RemoveMessage(id=incoming.id), AIMessage(content=_BLOCKED_REPLY)],
+            "blocked_attempts": blocked_attempts,
+            "chat_flagged": chat_flagged,
+        }
