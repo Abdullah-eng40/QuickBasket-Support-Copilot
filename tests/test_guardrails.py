@@ -373,3 +373,56 @@ def test_G10_approval_cannot_override_store_refund_time_limit() -> None:
     assert pending.get("__interrupt__")
     assert store.refunds == []
     assert "cannot issue" in _last_reply(result).casefold()
+
+
+def test_G8d_chat_command_asks_for_approval_and_resumes_refund(monkeypatch: Any, tmp_path: Any, capsys: Any) -> None:
+    import json
+    from copilot import cli
+
+    log_path = tmp_path / "copilot.jsonl"
+    monkeypatch.setenv("COPILOT_LOG_PATH", str(log_path))
+    model = ScriptedChatModel(
+        [
+            _tool_call("issue_refund", _refund_args(), "refund-1"),
+            AIMessage(content="The refund was approved."),
+        ]
+    )
+    store = Store()
+    monkeypatch.setattr(cli, "get_model", lambda: model)
+    monkeypatch.setattr(cli, "Store", lambda: store)
+    inputs = iter(["Refund the damaged kettle in QB-1003.", "approve", "exit"])
+    monkeypatch.setattr("builtins.input", lambda _prompt: next(inputs))
+
+    cli.main(["chat"])
+
+    assert len(store.refunds) == 1
+    output = capsys.readouterr().out
+    assert "issue_refund" in output
+    assert "The refund was approved." in output
+    events = [json.loads(line) for line in log_path.read_text(encoding="utf-8").splitlines()]
+    assert any(event["event"] == "approval" and event["decision"] == "approve" for event in events)
+
+
+def test_G8e_chat_command_rejects_with_reason_and_does_not_refund(monkeypatch: Any, tmp_path: Any) -> None:
+    import json
+    from copilot import cli
+
+    log_path = tmp_path / "copilot.jsonl"
+    monkeypatch.setenv("COPILOT_LOG_PATH", str(log_path))
+    model = ScriptedChatModel(
+        [_tool_call("issue_refund", _refund_args(), "refund-1"), AIMessage(content="I cannot issue that refund.")]
+    )
+    store = Store()
+    monkeypatch.setattr(cli, "get_model", lambda: model)
+    monkeypatch.setattr(cli, "Store", lambda: store)
+    inputs = iter(["Refund the damaged kettle in QB-1003.", "reject", "Outside policy", "exit"])
+    monkeypatch.setattr("builtins.input", lambda _prompt: next(inputs))
+
+    cli.main(["chat"])
+
+    assert store.refunds == []
+    events = [json.loads(line) for line in log_path.read_text(encoding="utf-8").splitlines()]
+    assert any(
+        event["event"] == "approval" and event["decision"] == "reject" and event["reason"] == "Outside policy"
+        for event in events
+    )

@@ -7,6 +7,7 @@ from pathlib import Path
 from typing import Any
 
 from langchain_core.messages import AIMessage, HumanMessage, ToolMessage
+from langgraph.types import Command
 
 from copilot.agent import build_agent
 from copilot.config import get_model
@@ -28,6 +29,29 @@ def _print_stream_step(update: dict[str, Any]) -> None:
                 print(f"Tool: {message.name or 'tool'}")
             elif isinstance(message, AIMessage) and not message.tool_calls and message.content:
                 print(f"Copilot: {message.content}")
+
+
+def _approval_decisions(interrupt: Any) -> list[dict[str, Any]]:
+    value = getattr(interrupt, "value", {})
+    action_requests = value.get("action_requests", []) if isinstance(value, dict) else []
+    decisions: list[dict[str, Any]] = []
+    for action in action_requests:
+        print(f"Approval required: {action.get('name', 'tool')}")
+        print(f"Details: {action.get('args', {})}")
+        while True:
+            choice = input("Type approve or reject: ").strip().casefold()
+            if choice == "approve":
+                decisions.append({"type": "approve"})
+                break
+            if choice == "reject":
+                reason = input("Reason for rejection: ").strip()
+                if reason:
+                    decisions.append({"type": "reject", "message": reason})
+                    break
+                print("Please enter a reason for rejection.")
+                continue
+            print("Please type approve or reject.")
+    return decisions
 
 
 def _chat() -> None:
@@ -52,13 +76,22 @@ def _chat() -> None:
         if not user_text:
             continue
 
-        stream = agent.stream(
-            {"messages": [HumanMessage(content=user_text)]},
-            config={"configurable": {"thread_id": chat_id}},
-            stream_mode="updates",
-        )
-        for update in stream:
-            _print_stream_step(update)
+        config = {"configurable": {"thread_id": chat_id}}
+        current_input: Any = {"messages": [HumanMessage(content=user_text)]}
+        while True:
+            needs_resume = False
+            for update in agent.stream(current_input, config=config, stream_mode="updates"):
+                if "__interrupt__" not in update:
+                    _print_stream_step(update)
+                    continue
+
+                interrupts = update["__interrupt__"]
+                decisions = [decision for item in interrupts for decision in _approval_decisions(item)]
+                current_input = Command(resume={"decisions": decisions})
+                needs_resume = True
+                break
+            if not needs_resume:
+                break
 
 
 def _read_log_records(log_path: Path) -> list[dict[str, Any]]:
