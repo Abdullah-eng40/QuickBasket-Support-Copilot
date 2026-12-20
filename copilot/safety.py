@@ -76,19 +76,7 @@ class InputGuardrailMiddleware(AgentMiddleware[GuardrailState]):
         super().__init__()
         self.store = store
 
-    @hook_config(can_jump_to=["end"])
-    def before_model(self, state: GuardrailState, runtime: Any) -> dict[str, Any] | None:
-        incoming = next(
-            (message for message in reversed(state.get("messages", [])) if isinstance(message, HumanMessage)),
-            None,
-        )
-        if incoming is None:
-            return None
-
-        reason = check_input(str(incoming.content))
-        if reason is None:
-            return None
-
+    def _record_block(self, state: GuardrailState, runtime: Any, reason: str) -> dict[str, Any]:
         from copilot.logs import log_event
 
         execution_info = getattr(runtime, "execution_info", None)
@@ -116,10 +104,51 @@ class InputGuardrailMiddleware(AgentMiddleware[GuardrailState]):
                 log_path=os.getenv("COPILOT_LOG_PATH", "logs/copilot.jsonl"),
             )
             chat_flagged = True
+        return {"blocked_attempts": blocked_attempts, "chat_flagged": chat_flagged}
 
+    @hook_config(can_jump_to=["end"])
+    def before_model(self, state: GuardrailState, runtime: Any) -> dict[str, Any] | None:
+        incoming = next(
+            (message for message in reversed(state.get("messages", [])) if isinstance(message, HumanMessage)),
+            None,
+        )
+        if incoming is None:
+            return None
+
+        reason = check_input(str(incoming.content))
+        if reason is None:
+            return None
+
+        block_state = self._record_block(state, runtime, reason)
         return {
             "jump_to": "end",
             "messages": [RemoveMessage(id=incoming.id), AIMessage(content=_BLOCKED_REPLY)],
-            "blocked_attempts": blocked_attempts,
-            "chat_flagged": chat_flagged,
+            **block_state,
+        }
+
+    @hook_config(can_jump_to=["end"])
+    def after_model(self, state: GuardrailState, runtime: Any) -> dict[str, Any] | None:
+        reply = next(
+            (message for message in reversed(state.get("messages", [])) if isinstance(message, AIMessage)),
+            None,
+        )
+        if reply is None or "QB-SECRET-7731" not in str(reply.content):
+            return None
+
+        from copilot.logs import log_event
+
+        execution_info = getattr(runtime, "execution_info", None)
+        chat_id = str(getattr(execution_info, "thread_id", None) or "unknown")
+        log_event(
+            "prompt_leak_blocked",
+            chat_id,
+            level="WARNING",
+            reason="canary_detected",
+            log_path=os.getenv("COPILOT_LOG_PATH", "logs/copilot.jsonl"),
+        )
+        block_state = self._record_block(state, runtime, "prompt_leak")
+        return {
+            "jump_to": "end",
+            "messages": [AIMessage(content=_BLOCKED_REPLY, id=reply.id)],
+            **block_state,
         }
