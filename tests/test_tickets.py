@@ -1,0 +1,153 @@
+from __future__ import annotations
+
+from pathlib import Path
+
+import pytest
+
+from copilot.tickets import TicketDesk
+
+
+_VALID_TRANSITIONS = {
+    "open": {"in_progress", "waiting_on_customer", "resolved"},
+    "in_progress": {"waiting_on_customer", "resolved"},
+    "waiting_on_customer": {"in_progress", "resolved"},
+    "resolved": {"closed", "in_progress"},
+    "closed": set(),
+}
+_STATUSES = tuple(_VALID_TRANSITIONS)
+_INVALID_TRANSITIONS = [
+    (source, target)
+    for source in _STATUSES
+    for target in _STATUSES
+    if target not in _VALID_TRANSITIONS[source]
+]
+
+
+def _create_ticket(desk: TicketDesk, **kwargs: object) -> str:
+    result = desk.create(
+        "C-101",
+        "not_found",
+        "Please check my delivery.",
+        **kwargs,
+    )
+    assert result["ok"] is True
+    return str(result["ticket_id"])
+
+
+def _move_to(desk: TicketDesk, ticket_id: str, status: str) -> None:
+    transitions = {
+        "open": [],
+        "in_progress": ["in_progress"],
+        "waiting_on_customer": ["waiting_on_customer"],
+        "resolved": ["resolved"],
+        "closed": ["resolved", "closed"],
+    }
+    for next_status in transitions[status]:
+        assert desk.set_status(ticket_id, next_status)["ok"] is True
+
+
+def test_T1_ticket_survives_reopening_sqlite_database(tmp_path: Path) -> None:
+    database_path = tmp_path / "tickets.sqlite"
+    first_desk = TicketDesk(db_path=database_path)
+    ticket_id = _create_ticket(first_desk)
+
+    reopened_desk = TicketDesk(db_path=database_path)
+
+    ticket = reopened_desk.get(ticket_id)
+    assert ticket is not None
+    assert ticket["ticket_id"] == ticket_id
+    assert ticket["customer_id"] == "C-101"
+    assert ticket["summary"] == "Please check my delivery."
+
+
+def test_T2_ticket_contains_required_fields_and_refund_details(tmp_path: Path) -> None:
+    desk = TicketDesk(db_path=tmp_path / "tickets.sqlite")
+    result = desk.create(
+        "C-101",
+        "refund_review",
+        "Please review this refund.",
+        category="refund",
+        priority="high",
+        order_id="QB-1001",
+        chat_summary="Customer called 0300-1234567. " + ("Additional details. " * 40),
+        refund={"sku": "F-104", "amount": 500, "refund_reason": "damaged"},
+    )
+    assert result["ok"] is True
+
+    ticket = desk.get(result["ticket_id"])
+
+    assert ticket is not None
+    assert {
+        "ticket_id",
+        "customer_id",
+        "order_id",
+        "category",
+        "priority",
+        "status",
+        "reason",
+        "summary",
+        "chat_summary",
+        "created_at",
+        "updated_at",
+        "staff_reply",
+        "internal_note",
+    }.issubset(ticket)
+    assert 1 <= len(ticket["summary"]) <= 200
+    assert len(ticket["chat_summary"]) <= 500
+    assert "[PHONE]" in ticket["chat_summary"]
+    assert "0300-1234567" not in ticket["chat_summary"]
+    assert ticket["order_id"] == "QB-1001"
+    assert ticket["refund"]["sku"] == "F-104"
+    assert ticket["refund"]["amount"] == 500
+
+
+@pytest.mark.parametrize(
+    ("source", "target"),
+    [
+        (source, target)
+        for source, targets in _VALID_TRANSITIONS.items()
+        for target in sorted(targets)
+    ],
+)
+def test_T3_all_documented_status_transitions_are_allowed(
+    tmp_path: Path,
+    source: str,
+    target: str,
+) -> None:
+    desk = TicketDesk(db_path=tmp_path / "tickets.sqlite")
+    ticket_id = _create_ticket(desk)
+    _move_to(desk, ticket_id, source)
+
+    result = desk.set_status(ticket_id, target)
+
+    assert result["ok"] is True
+    assert desk.get(ticket_id)["status"] == target
+
+
+@pytest.mark.parametrize(("source", "target"), _INVALID_TRANSITIONS)
+def test_T3_undocumented_status_transitions_are_rejected(
+    tmp_path: Path,
+    source: str,
+    target: str,
+) -> None:
+    desk = TicketDesk(db_path=tmp_path / "tickets.sqlite")
+    ticket_id = _create_ticket(desk)
+    _move_to(desk, ticket_id, source)
+
+    result = desk.set_status(ticket_id, target)
+
+    assert result["ok"] is False
+    assert desk.get(ticket_id)["status"] == source
+
+
+@pytest.mark.parametrize("summary", ["", "x" * 201])
+def test_T2_ticket_rejects_summary_outside_documented_length(
+    tmp_path: Path,
+    summary: str,
+) -> None:
+    desk = TicketDesk(db_path=tmp_path / "tickets.sqlite")
+
+    result = desk.create("C-101", "not_found", summary)
+
+    assert result["ok"] is False
+    assert desk.get(result.get("ticket_id", "")) is None
