@@ -269,3 +269,106 @@ def test_A11_chat_once_falls_back_when_the_agent_raises() -> None:
     assert "ticket" in result["reply"].casefold()
     assert result["sources"] == []
     assert result["ticket"] is None
+
+
+def test_A2_api_login_returns_unpredictable_token_and_customer_name() -> None:
+    from fastapi.testclient import TestClient
+
+    from copilot.api import create_app
+    from copilot.customer_agent import load_customers
+
+    app = create_app(
+        model=object(),
+        store=object(),
+        desk=object(),
+        search=object(),
+        customers=load_customers("data/customers.json"),
+    )
+    client = TestClient(app)
+
+    first = client.post("/api/login", json={"customer_id": "C-101", "last4": "4567"})
+    second = client.post("/api/login", json={"customer_id": "C-101", "last4": "4567"})
+
+    assert first.status_code == 200
+    assert second.status_code == 200
+    assert first.json()["customer_id"] == "C-101"
+    assert first.json()["name"] == "Ayesha Siddiqui"
+    assert first.json()["token"] != second.json()["token"]
+
+
+def test_A2_logout_revokes_the_bearer_token() -> None:
+    from fastapi.testclient import TestClient
+
+    from copilot.api import create_app
+    from copilot.customer_agent import load_customers
+
+    app = create_app(
+        model=object(),
+        store=object(),
+        desk=object(),
+        search=object(),
+        customers=load_customers("data/customers.json"),
+    )
+    client = TestClient(app)
+    login = client.post("/api/login", json={"customer_id": "C-101", "last4": "4567"})
+    token = login.json()["token"]
+
+    logout = client.post("/api/logout", headers={"Authorization": f"Bearer {token}"})
+
+    assert logout.status_code == 200
+    assert logout.json() == {"ok": True}
+    assert client.get("/api/tickets", headers={"Authorization": f"Bearer {token}"}).status_code == 401
+
+
+def test_A9_chat_endpoint_returns_required_response_shape() -> None:
+    from fastapi.testclient import TestClient
+
+    from copilot.api import create_app
+    from copilot.customer_agent import load_customers
+
+    app = create_app(
+        model=object(),
+        store=object(),
+        desk=object(),
+        search=object(),
+        customers=load_customers("data/customers.json"),
+    )
+    client = TestClient(app)
+    login = client.post("/api/login", json={"customer_id": "C-101", "last4": "4567"})
+    token = login.json()["token"]
+
+    response = client.post(
+        "/api/chat",
+        headers={"Authorization": f"Bearer {token}"},
+        json={"chat_id": "chat-1", "message": "Where is my order?"},
+    )
+
+    assert response.status_code == 200
+    assert set(response.json()) == {"chat_id", "reply", "sources", "ticket"}
+    assert response.json()["chat_id"] == "chat-1"
+
+
+def test_A10_tickets_endpoint_requires_valid_bearer_token() -> None:
+    from fastapi.testclient import TestClient
+
+    from copilot.api import create_app
+    from copilot.customer_agent import load_customers
+
+    app = create_app(
+        model=object(),
+        store=object(),
+        desk=object(),
+        search=object(),
+        customers=load_customers("data/customers.json"),
+    )
+    client = TestClient(app)
+
+    unauthenticated = client.get("/api/tickets")
+
+    login = client.post("/api/login", json={"customer_id": "C-101", "last4": "4567"})
+    token = login.json()["token"]
+    authenticated = client.get("/api/tickets", headers={"Authorization": f"Bearer {token}"})
+
+    assert unauthenticated.status_code == 401
+    assert authenticated.status_code == 200
+    assert authenticated.json() == {"tickets": []}
