@@ -18,6 +18,16 @@ def test_A2_correct_customer_login_suffix_is_accepted() -> None:
     assert check_login(customers, "C-102", "5678") is True
 
 
+def test_A2_login_requires_exactly_four_digits() -> None:
+    from copilot.customer_agent import check_login, load_customers
+
+    customers = load_customers("data/customers.json")
+
+    assert check_login(customers, "C-101", "456") is False
+    assert check_login(customers, "C-101", "45670") is False
+    assert check_login(customers, "C-101", "45ab") is False
+
+
 def test_A3_customer_context_is_a_dataclass_with_customer_id() -> None:
     from copilot.customer_agent import CustomerContext
 
