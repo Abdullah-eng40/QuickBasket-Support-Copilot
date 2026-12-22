@@ -1,5 +1,7 @@
 from __future__ import annotations
 
+from pathlib import Path
+
 def test_A1_unknown_customer_and_wrong_digits_have_same_login_failure() -> None:
     from copilot.customer_agent import check_login, load_customers
 
@@ -372,3 +374,38 @@ def test_A10_tickets_endpoint_requires_valid_bearer_token() -> None:
     assert unauthenticated.status_code == 401
     assert authenticated.status_code == 200
     assert authenticated.json() == {"tickets": []}
+
+
+def test_A12_login_and_chat_logs_mask_pii_and_never_log_tokens(tmp_path: Path) -> None:
+    import json
+
+    from fastapi.testclient import TestClient
+
+    from copilot.api import create_app
+    from copilot.customer_agent import load_customers
+
+    log_path = tmp_path / "customer.jsonl"
+    app = create_app(
+        model=object(),
+        store=object(),
+        desk=object(),
+        search=object(),
+        customers=load_customers("data/customers.json"),
+        log_path=str(log_path),
+    )
+    client = TestClient(app)
+    login = client.post("/api/login", json={"customer_id": "C-101", "last4": "4567"})
+    token = login.json()["token"]
+    client.post(
+        "/api/chat",
+        headers={"Authorization": f"Bearer {token}"},
+        json={"chat_id": "chat-1", "message": "My number is 0300-1234567"},
+    )
+
+    text = log_path.read_text(encoding="utf-8")
+    records = [json.loads(line) for line in text.splitlines()]
+
+    assert all("customer_id" in record for record in records)
+    assert all(token not in line for line in text.splitlines())
+    assert "[PHONE]" in text
+    assert "0300-1234567" not in text

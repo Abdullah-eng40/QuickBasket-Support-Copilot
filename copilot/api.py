@@ -14,6 +14,7 @@ from copilot.customer_agent import (
     check_login,
     load_customers,
 )
+from copilot.logs import log_event
 
 
 class LoginRequest(BaseModel):
@@ -80,6 +81,16 @@ def create_app(
 
     sessions: dict[str, str] = {}
 
+    def _log(event: str, customer_id: str, level: str = "INFO", **fields: Any) -> None:
+        log_event(
+            event,
+            customer_id,
+            level=level,
+            log_path=log_path,
+            customer_id=customer_id,
+            **fields,
+        )
+
     def _customer_from_authorization(authorization: str | None) -> str:
         if not authorization or not authorization.startswith("Bearer "):
             raise HTTPException(status_code=401, detail="Not authenticated.")
@@ -96,10 +107,12 @@ def create_app(
     @app.post("/api/login")
     def login(request: LoginRequest) -> dict[str, str]:
         if not check_login(customers or {}, request.customer_id, request.last4):
+            _log("login", request.customer_id, "WARNING", ok=False)
             raise HTTPException(status_code=401, detail="Wrong customer ID or digits.")
         customer = (customers or {})[request.customer_id]
         token = secrets.token_urlsafe(32)
         sessions[token] = request.customer_id
+        _log("login", request.customer_id, ok=True)
         return {
             "token": token,
             "customer_id": request.customer_id,
@@ -109,9 +122,9 @@ def create_app(
     @app.post("/api/logout")
     def logout(authorization: str | None = Header(default=None)) -> dict[str, bool]:
         customer_id = _customer_from_authorization(authorization)
-        del customer_id
         token = authorization[7:].strip()
         sessions.pop(token, None)
+        _log("logout", customer_id, ok=True)
         return {"ok": True}
 
     @app.post("/api/chat")
@@ -121,13 +134,16 @@ def create_app(
     ) -> dict[str, Any]:
         customer_id = _customer_from_authorization(authorization)
         if agent is None:
-            return {
+            response = {
                 "chat_id": request.chat_id,
                 "reply": "Sorry, I could not complete that request. Please let me create a support ticket for our team.",
                 "sources": [],
                 "ticket": None,
             }
-        response = chat_once(agent, customer_id, request.chat_id, request.message)
+        else:
+            response = chat_once(agent, customer_id, request.chat_id, request.message)
+        _log("message_in", customer_id, message=request.message)
+        _log("message_out", customer_id, message=response["reply"])
         return {
             "chat_id": request.chat_id,
             "reply": response["reply"],
