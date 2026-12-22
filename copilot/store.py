@@ -1,5 +1,6 @@
 import json
 import re
+import sqlite3
 from datetime import date
 from pathlib import Path
 from typing import Any
@@ -22,7 +23,11 @@ def normalize_order_id(order_id: str) -> str | None:
 class Store:
     """Read made-up store fixtures and maintain per-instance store state."""
 
-    def __init__(self, data_dir: str | Path | None = None) -> None:
+    def __init__(
+        self,
+        data_dir: str | Path | None = None,
+        db_path: str | Path | None = None,
+    ) -> None:
         fixture_dir = Path(data_dir) if data_dir is not None else Path(__file__).resolve().parent.parent / "data"
         orders_path = fixture_dir / "orders.json"
         products_path = fixture_dir / "products.json"
@@ -31,6 +36,78 @@ class Store:
         self.tickets: list[dict[str, Any]] = []
         self.refunds: list[dict[str, Any]] = []
         self._refunded_lines: set[tuple[str, str]] = set()
+        self._database: sqlite3.Connection | None = None
+
+        if db_path is not None:
+            database_path = str(db_path)
+            if database_path != ":memory:":
+                Path(database_path).parent.mkdir(parents=True, exist_ok=True)
+            self._database = sqlite3.connect(database_path)
+            self._initialize_database()
+            self._load_persisted_state()
+
+    def _initialize_database(self) -> None:
+        if self._database is None:
+            return
+        self._database.executescript(
+            """
+            CREATE TABLE IF NOT EXISTS store_refunds (
+                refund_id TEXT PRIMARY KEY,
+                order_id TEXT NOT NULL,
+                sku TEXT NOT NULL,
+                payload TEXT NOT NULL,
+                UNIQUE (order_id, sku)
+            );
+            CREATE TABLE IF NOT EXISTS store_tickets (
+                ticket_id TEXT PRIMARY KEY,
+                payload TEXT NOT NULL
+            );
+            """
+        )
+        self._database.commit()
+
+    def _load_persisted_state(self) -> None:
+        if self._database is None:
+            return
+        refund_rows = self._database.execute(
+            "SELECT payload FROM store_refunds ORDER BY rowid"
+        ).fetchall()
+        self.refunds = [json.loads(payload) for (payload,) in refund_rows]
+        self._refunded_lines = {
+            (str(refund["order_id"]), str(refund["sku"]).casefold())
+            for refund in self.refunds
+        }
+
+        ticket_rows = self._database.execute(
+            "SELECT payload FROM store_tickets ORDER BY rowid"
+        ).fetchall()
+        self.tickets = [json.loads(payload) for (payload,) in ticket_rows]
+
+    def _persist_refund(self, refund: dict[str, Any]) -> None:
+        if self._database is None:
+            return
+        with self._database:
+            self._database.execute(
+                """
+                INSERT INTO store_refunds (refund_id, order_id, sku, payload)
+                VALUES (?, ?, ?, ?)
+                """,
+                (
+                    refund["refund_id"],
+                    refund["order_id"],
+                    refund["sku"],
+                    json.dumps(refund, ensure_ascii=False),
+                ),
+            )
+
+    def _persist_ticket(self, ticket: dict[str, Any]) -> None:
+        if self._database is None:
+            return
+        with self._database:
+            self._database.execute(
+                "INSERT INTO store_tickets (ticket_id, payload) VALUES (?, ?)",
+                (ticket["ticket_id"], json.dumps(ticket, ensure_ascii=False)),
+            )
 
     def get_order(self, order_id: str) -> dict[str, Any] | None:
         """Look up an order and mask customer phone data before returning it."""
@@ -131,6 +208,7 @@ class Store:
             "amount": check["amount"],
             "reason": reason,
         }
+        self._persist_refund(refund)
         self.refunds.append(refund)
         self._refunded_lines.add((normalized_id, normalized_sku))
         return {"success": True, **refund}
@@ -175,6 +253,7 @@ class Store:
             "priority": priority,
             "order_id": normalized_id,
         }
+        self._persist_ticket(ticket)
         self.tickets.append(ticket)
         return {"success": True, **ticket}
 
