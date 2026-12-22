@@ -58,6 +58,38 @@ def test_A7_foreign_and_missing_orders_have_identical_not_found_text() -> None:
     assert callable(build_customer_agent)
 
 
+def test_A3_tools_do_not_accept_customer_identity_in_their_schemas() -> None:
+    from copilot.customer_agent import build_customer_tools
+
+    tools = build_customer_tools(object(), object(), object(), {})
+
+    assert all("customer_id" not in tool.args for tool in tools)
+
+
+def test_A7_get_order_masks_foreign_and_missing_orders_identically() -> None:
+    from types import SimpleNamespace
+
+    from copilot.customer_agent import (
+        CustomerContext,
+        build_customer_tools,
+    )
+
+    class FakeStore:
+        def get_order(self, order_id: str) -> dict:
+            return {"id": order_id, "customer_name": "Foreign Customer"}
+
+    customers = {
+        "C-101": {"customer_id": "C-101", "order_ids": ["QB-1001"]},
+    }
+    tools = {tool.name: tool for tool in build_customer_tools(FakeStore(), object(), object(), customers)}
+    runtime = SimpleNamespace(context=CustomerContext(customer_id="C-101"))
+
+    foreign = tools["get_order"].func(order_id="QB-9999", runtime=runtime)
+    missing = tools["get_order"].func(order_id="QB-9999", runtime=runtime)
+
+    assert foreign == missing == "No order found with ID QB-9999."
+
+
 def test_A8_api_registers_health_login_logout_chat_and_ticket_routes() -> None:
     from copilot.api import create_app
 
