@@ -5,6 +5,8 @@ from typing import Any
 from langchain_core.language_models import BaseChatModel
 from langchain_core.messages import AIMessage, BaseMessage
 from langchain_core.outputs import ChatGeneration, ChatResult
+from langchain_core.embeddings import DeterministicFakeEmbedding
+from langchain_core.vectorstores import InMemoryVectorStore
 from pydantic import Field
 
 
@@ -41,3 +43,13 @@ class ScriptedChatModel(BaseChatModel):
             raise AssertionError("The scripted fake model has no replies left.")
         response = self.responses.pop(0)
         return ChatResult(generations=[ChatGeneration(message=response)])
+
+
+def fake_embeddings() -> DeterministicFakeEmbedding:
+    """Return deterministic 64-dimensional embeddings for offline tests."""
+    return DeterministicFakeEmbedding(size=64)
+
+
+def memory_vector_store(embeddings: Any) -> InMemoryVectorStore:
+    """Return an isolated in-memory vector store for offline tests."""
+    return InMemoryVectorStore(embedding=embeddings)

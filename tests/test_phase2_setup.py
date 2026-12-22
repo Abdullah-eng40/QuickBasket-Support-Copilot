@@ -66,6 +66,22 @@ def test_P4_fake_embeddings_and_memory_vector_store_are_offline() -> None:
     assert store is not None
 
 
+def test_P3_rag_setup_prints_embedding_dimension_and_pinecone_status(
+    monkeypatch: Any,
+    capsys: Any,
+) -> None:
+    class FakeEmbeddings:
+        def embed_query(self, text: str) -> list[float]:
+            return [0.0] * 768
+
+    monkeypatch.setattr(config, "get_embeddings", lambda: FakeEmbeddings())
+    monkeypatch.setattr(config, "get_vector_client", lambda: object())
+
+    config._check_rag_setup()
+
+    assert capsys.readouterr().out == "Embedding length: 768\nPinecone OK\n"
+
+
 def test_P5_database_path_is_ignored_without_local_vector_database() -> None:
     gitignore = Path(".gitignore").read_text(encoding="utf-8")
 
