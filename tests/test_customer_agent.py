@@ -9,6 +9,29 @@ def test_A1_unknown_customer_and_wrong_digits_have_same_login_failure() -> None:
     assert check_login(customers, "C-101", "0000") is False
 
 
+def test_A1_api_login_returns_same_detail_for_unknown_id_and_wrong_digits() -> None:
+    from fastapi.testclient import TestClient
+
+    from copilot.api import create_app
+    from copilot.customer_agent import load_customers
+
+    app = create_app(
+        model=object(),
+        store=object(),
+        desk=object(),
+        search=object(),
+        customers=load_customers("data/customers.json"),
+    )
+    client = TestClient(app)
+
+    unknown = client.post("/api/login", json={"customer_id": "C-999", "last4": "4567"})
+    wrong_digits = client.post("/api/login", json={"customer_id": "C-101", "last4": "0000"})
+
+    assert unknown.status_code == 401
+    assert wrong_digits.status_code == 401
+    assert unknown.json() == wrong_digits.json() == {"detail": "Wrong customer ID or digits."}
+
+
 def test_A2_correct_customer_login_suffix_is_accepted() -> None:
     from copilot.customer_agent import check_login, load_customers
 
@@ -129,6 +152,7 @@ def test_A10a_chat_rejects_missing_or_invalid_bearer_token() -> None:
         headers={"Authorization": "Bearer invalid"},
         json={"chat_id": "chat-1", "message": "hello"},
     ).status_code == 401
+    assert client.get("/api/tickets").status_code == 401
 
 
 def test_A10b_cors_allows_configured_frontend_and_rejects_another_origin() -> None:
