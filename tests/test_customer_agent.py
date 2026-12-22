@@ -187,3 +187,85 @@ def test_A10b_cors_allows_configured_frontend_and_rejects_another_origin() -> No
 
     assert allowed.headers.get("access-control-allow-origin") == "https://support.quickbasket.example"
     assert "access-control-allow-origin" not in disallowed.headers
+
+
+def test_A6_chat_once_uses_customer_and_chat_scoped_thread_context() -> None:
+    from langchain_core.messages import AIMessage
+
+    from copilot.customer_agent import chat_once
+
+    class FakeAgent:
+        def __init__(self) -> None:
+            self.calls: list[tuple[dict, dict]] = []
+
+        def invoke(self, payload: dict, config: dict) -> dict:
+            self.calls.append((payload, config))
+            return {"messages": [AIMessage(content="Scoped reply.")]}
+
+    agent = FakeAgent()
+    result = chat_once(agent, "C-101", "chat-1", "hello")
+
+    assert result["reply"] == "Scoped reply."
+    assert agent.calls[0][1]["configurable"]["thread_id"] == "C-101:chat-1"
+    assert agent.calls[0][1]["context"].customer_id == "C-101"
+
+
+def test_A5_search_tool_result_is_returned_as_a_source() -> None:
+    from langchain_core.messages import AIMessage, ToolMessage
+
+    from copilot.customer_agent import chat_once
+
+    class FakeAgent:
+        def invoke(self, payload: dict, config: dict) -> dict:
+            return {
+                "messages": [
+                    AIMessage(content="Answer"),
+                    ToolMessage(
+                        content='{"found": true, "results": [{"text": "Cancel while placed.", "source": "Cancelling or changing an order › Cancelling an order", "file": "05-cancel-or-change-an-order.md", "score": 0.9}], "error": null}',
+                        tool_call_id="search-1",
+                        name="search_help",
+                    ),
+                ]
+            }
+
+    result = chat_once(FakeAgent(), "C-101", "chat-2", "Can I cancel?")
+
+    assert result["sources"] == ["Cancelling or changing an order › Cancelling an order"]
+
+
+def test_A9_chat_once_returns_ticket_from_this_message_only() -> None:
+    from langchain_core.messages import AIMessage, ToolMessage
+
+    from copilot.customer_agent import chat_once
+
+    class FakeAgent:
+        def invoke(self, payload: dict, config: dict) -> dict:
+            return {
+                "messages": [
+                    AIMessage(content="A ticket was created."),
+                    ToolMessage(
+                        content='{"ok": true, "ticket_id": "T-0001", "status": "open", "existing": false}',
+                        tool_call_id="ticket-1",
+                        name="create_ticket",
+                    ),
+                ]
+            }
+
+    result = chat_once(FakeAgent(), "C-101", "chat-3", "I need help")
+
+    assert result["ticket"] == {"ticket_id": "T-0001", "status": "open"}
+
+
+def test_A11_chat_once_falls_back_when_the_agent_raises() -> None:
+    from copilot.customer_agent import chat_once
+
+    class FakeAgent:
+        def invoke(self, payload: dict, config: dict) -> dict:
+            raise RuntimeError("model unavailable")
+
+    result = chat_once(FakeAgent(), "C-101", "chat-4", "Where is my order?")
+
+    assert "Sorry" in result["reply"]
+    assert "ticket" in result["reply"].casefold()
+    assert result["sources"] == []
+    assert result["ticket"] is None
