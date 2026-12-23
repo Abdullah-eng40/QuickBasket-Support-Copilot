@@ -283,3 +283,128 @@ def test_T7_deduplication_is_scoped_to_customer_and_open_status(tmp_path: Path) 
 
     assert other_customer["ticket_id"] != first["ticket_id"]
     assert reopened_request["ticket_id"] != first["ticket_id"]
+
+
+def test_T6a_ticket_uses_triage_fields_and_preserves_reason_priority_floor(
+    tmp_path: Path,
+) -> None:
+    def triager(message: str) -> dict[str, object]:
+        assert "Customer asked" in message
+        return {
+            "category": "delivery_problem",
+            "priority": "low",
+            "language": "Roman Urdu",
+            "order_id": "QB-1001",
+            "summary": "Delivery arrived late.",
+            "needs_human": True,
+        }
+
+    desk = TicketDesk(db_path=tmp_path / "tickets.sqlite", triage_fn=triager)
+
+    result = desk.create(
+        "C-101",
+        "safety",
+        "Customer asked for help.",
+        chat_summary="Customer asked about a late delivery.",
+    )
+
+    ticket = desk.get(result["ticket_id"])
+    assert ticket["category"] == "delivery_problem"
+    assert ticket["priority"] == "urgent"
+    assert ticket["language"] == "Roman Urdu"
+    assert ticket["order_id"] == "QB-1001"
+    assert ticket["summary"] == "Delivery arrived late."
+    assert ticket["needs_human"] is True
+
+
+def test_T6a_default_triage_extracts_language_order_and_human_need(
+    tmp_path: Path,
+) -> None:
+    desk = TicketDesk(db_path=tmp_path / "tickets.sqlite")
+
+    result = desk.create(
+        "C-101",
+        "asked_for_human",
+        "Please help.",
+        chat_summary="Mujhe QB-1001 ke order ke bare mein kisi se baat karni hai.",
+    )
+
+    ticket = desk.get(result["ticket_id"])
+    assert ticket["category"] == "order_status"
+    assert ticket["language"] == "Roman Urdu"
+    assert ticket["order_id"] == "QB-1001"
+    assert ticket["needs_human"] is True
+    assert ticket["summary"] == "Mujhe QB-1001 ke order ke bare mein kisi se baat karni hai."
+
+
+def test_T6b_triage_failure_keeps_reason_defaults_and_still_creates_ticket(
+    tmp_path: Path,
+) -> None:
+    def failing_triager(message: str) -> dict[str, object]:
+        raise RuntimeError("triage unavailable")
+
+    desk = TicketDesk(db_path=tmp_path / "tickets.sqlite", triage_fn=failing_triager)
+
+    result = desk.create(
+        "C-101",
+        "safety",
+        "Please help with an unsafe product.",
+        category="other",
+        priority="normal",
+        chat_summary="Please help with an unsafe product.",
+    )
+
+    ticket = desk.get(result["ticket_id"])
+    assert result["ok"] is True
+    assert ticket is not None
+    assert ticket["priority"] == "urgent"
+    assert ticket["category"] == "other"
+    assert ticket["summary"] == "Please help with an unsafe product."
+    assert ticket["needs_human"] is False
+
+
+def test_T6c_triage_priority_cannot_lower_reason_priority(tmp_path: Path) -> None:
+    desk = TicketDesk(
+        db_path=tmp_path / "tickets.sqlite",
+        triage_fn=lambda message: {
+            "category": "complaint",
+            "priority": "normal",
+            "language": "English",
+            "order_id": None,
+            "summary": "Legal follow-up requested.",
+            "needs_human": True,
+        },
+    )
+
+    result = desk.create("C-101", "legal", "Please follow up.")
+
+    assert result["ok"] is True
+    assert desk.get(result["ticket_id"])["priority"] == "high"
+
+
+def test_R23_triage_and_chat_summary_are_masked_before_persistence(
+    tmp_path: Path,
+) -> None:
+    desk = TicketDesk(
+        db_path=tmp_path / "tickets.sqlite",
+        triage_fn=lambda message: {
+            "category": "other",
+            "priority": "normal",
+            "language": "English",
+            "order_id": None,
+            "summary": f"Call 0300-1234567. {message}",
+            "needs_human": False,
+        },
+    )
+
+    result = desk.create(
+        "C-101",
+        "not_found",
+        "Please answer my question.",
+        chat_summary="Customer phone is 0300-1234567.",
+    )
+    ticket = desk.get(result["ticket_id"])
+    persisted = str(ticket)
+
+    assert "[PHONE]" in persisted
+    assert "0300-1234567" not in persisted

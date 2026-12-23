@@ -3,9 +3,10 @@ from __future__ import annotations
 import json
 import re
 import sqlite3
+import string
 from datetime import datetime, timezone
 from pathlib import Path
-from typing import Any
+from typing import Any, Callable
 
 from copilot.safety import mask_pii
 
@@ -69,6 +70,34 @@ _HUMAN_PHRASES = (
     "kisi se baat",
     "banday se baat",
 )
+_VALID_CATEGORIES = {
+    "order_status",
+    "refund",
+    "delivery_problem",
+    "product_question",
+    "complaint",
+    "other",
+}
+_ORDER_ID_IN_TEXT = re.compile(r"\b#?\s*QB[ -]?\d{4}\b", re.IGNORECASE)
+_ROMAN_URDU_WORDS = {
+    "aap",
+    "apka",
+    "apki",
+    "bhai",
+    "chahiye",
+    "hai",
+    "hain",
+    "kar",
+    "karo",
+    "kya",
+    "mujhe",
+    "mera",
+    "meri",
+    "nahi",
+    "please",
+    "raha",
+    "rider",
+}
 
 
 def _contains_term(text: str, terms: tuple[str, ...]) -> bool:
@@ -90,6 +119,88 @@ def detect_handover(text: str) -> str | None:
     return None
 
 
+def triage_message(
+    message: str,
+    triage_fn: Callable[[str], dict[str, Any]] | None = None,
+) -> dict[str, Any]:
+    """Return a validated ticket triage result, with deterministic local defaults."""
+    fallback = _default_triage(message)
+    if triage_fn is None:
+        return fallback
+
+    try:
+        candidate = triage_fn(message)
+    except Exception:
+        return {**fallback, "_triage_failed": True}
+
+    if not isinstance(candidate, dict):
+        return {**fallback, "_triage_failed": True}
+    category = candidate.get("category")
+    priority = candidate.get("priority")
+    language = candidate.get("language")
+    summary = candidate.get("summary")
+    needs_human = candidate.get("needs_human")
+    order_id = candidate.get("order_id")
+
+    return {
+        "category": category if isinstance(category, str) and category in _VALID_CATEGORIES else fallback["category"],
+        "priority": priority if isinstance(priority, str) and priority in _PRIORITY_RANK else fallback["priority"],
+        "language": language if isinstance(language, str) and language in {"English", "Urdu", "Roman Urdu"} else fallback["language"],
+        "order_id": order_id if isinstance(order_id, str) and order_id.strip() else fallback["order_id"],
+        "summary": summary if isinstance(summary, str) and summary.strip() else fallback["summary"],
+        "needs_human": needs_human if isinstance(needs_human, bool) else fallback["needs_human"],
+        "_triage_failed": False,
+    }
+
+
+def _default_triage(message: str) -> dict[str, Any]:
+    normalized = message.casefold()
+    handover_reason = detect_handover(message)
+    if any(term in normalized for term in ("refund", "money back", "return")):
+        category = "refund"
+    elif any(term in normalized for term in ("deliver", "rider", "late", "arrived", "missing order")):
+        category = "delivery_problem"
+    elif any(term in normalized for term in ("product", "item", "sku", "available")):
+        category = "product_question"
+    elif any(term in normalized for term in ("complaint", "unhappy", "terrible", "bad service")):
+        category = "complaint"
+    elif any(term in normalized for term in ("order", "status", "where is")):
+        category = "order_status"
+    else:
+        category = "other"
+
+    if any("\u0600" <= character <= "\u06ff" for character in message):
+        language = "Urdu"
+    else:
+        words = set(re.findall(r"[a-z]+", normalized))
+        language = "Roman Urdu" if words & _ROMAN_URDU_WORDS else "English"
+
+    priority = {
+        "safety": "urgent",
+        "legal": "high",
+        "asked_for_human": "normal",
+    }.get(handover_reason, "normal")
+    order_match = _ORDER_ID_IN_TEXT.search(message)
+    extracted_order_id = None
+    if order_match is not None:
+        extracted_order_id = re.sub(r"[\s#]", "", order_match.group(0)).upper()
+        extracted_order_id = re.sub(r"^QB(?=\d)", "QB-", extracted_order_id)
+
+    summary = " ".join(message.split())
+    summary = summary.strip(string.whitespace)
+    if len(summary) > 200:
+        summary = summary[:197].rstrip() + "..."
+    return {
+        "category": category,
+        "priority": priority,
+        "language": language,
+        "order_id": extracted_order_id,
+        "summary": summary or "Customer requested support.",
+        "needs_human": handover_reason is not None,
+        "_triage_failed": False,
+    }
+
+
 def _timestamp() -> str:
     return datetime.now(timezone.utc).isoformat()
 
@@ -97,7 +208,12 @@ def _timestamp() -> str:
 class TicketDesk:
     """SQLite-backed ticket repository for customer and staff workflows."""
 
-    def __init__(self, db_path: str | Path = ":memory:") -> None:
+    def __init__(
+        self,
+        db_path: str | Path = ":memory:",
+        triage_fn: Callable[[str], dict[str, Any]] | None = None,
+    ) -> None:
+        self._triage_fn = triage_fn
         selected_path = str(db_path)
         if selected_path != ":memory:":
             Path(selected_path).parent.mkdir(parents=True, exist_ok=True)
@@ -133,18 +249,41 @@ class TicketDesk:
             return {"ok": False, "error": "Unknown ticket reason."}
         if not isinstance(summary, str) or not 1 <= len(summary) <= 200:
             return {"ok": False, "error": "Summary must be 1 to 200 characters."}
-        if category not in {"order_status", "refund", "delivery_problem", "product_question", "complaint", "other"}:
+        if category not in _VALID_CATEGORIES:
             return {"ok": False, "error": "Unknown ticket category."}
 
-        selected_priority = priority or REASONS[reason]
-        if selected_priority not in _PRIORITY_RANK:
+        if priority is not None and priority not in _PRIORITY_RANK:
             return {"ok": False, "error": "Unknown ticket priority."}
-        if _PRIORITY_RANK[selected_priority] < _PRIORITY_RANK[REASONS[reason]]:
-            selected_priority = REASONS[reason]
+        triage_input = str(chat_summary or summary)
+        try:
+            triage = triage_message(triage_input, self._triage_fn)
+        except Exception:
+            triage = {**_default_triage(triage_input), "_triage_failed": True}
+        triage_failed = bool(triage.get("_triage_failed"))
+        if triage_failed:
+            triage = {
+                "category": category,
+                "priority": REASONS[reason],
+                "language": "English",
+                "order_id": order_id,
+                "summary": summary,
+                "needs_human": False,
+            }
+        triage_category = triage.get("category")
+        selected_category = triage_category if triage_category in _VALID_CATEGORIES else category
 
-        safe_summary = mask_pii(summary)
+        priorities = [REASONS[reason], triage.get("priority", "normal")]
+        if priority is not None:
+            priorities.append(priority)
+        selected_priority = max(priorities, key=lambda value: _PRIORITY_RANK.get(value, 0))
+
+        triaged_summary = triage.get("summary")
+        selected_summary = triaged_summary if isinstance(triaged_summary, str) and triaged_summary.strip() else summary
+        safe_summary = mask_pii(" ".join(selected_summary.split()))[:200]
         safe_chat_summary = mask_pii(str(chat_summary))[:500]
-        normalized_order_id = order_id.strip() if isinstance(order_id, str) and order_id.strip() else None
+        triaged_order = triage.get("order_id")
+        selected_order = order_id if order_id is not None else triaged_order
+        normalized_order_id = selected_order.strip() if isinstance(selected_order, str) and selected_order.strip() else None
         safe_refund = dict(refund) if refund is not None else None
         created_at = _timestamp()
 
@@ -167,12 +306,14 @@ class TicketDesk:
             "ticket_id": ticket_id,
             "customer_id": customer_id,
             "order_id": normalized_order_id,
-            "category": category,
+            "category": selected_category,
             "priority": selected_priority,
             "status": "open",
             "reason": reason,
             "summary": safe_summary,
             "chat_summary": safe_chat_summary,
+            "language": str(triage.get("language", "English")),
+            "needs_human": bool(triage.get("needs_human", False)),
             "created_at": created_at,
             "updated_at": created_at,
             "staff_reply": None,
