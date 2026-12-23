@@ -151,3 +151,135 @@ def test_T2_ticket_rejects_summary_outside_documented_length(
 
     assert result["ok"] is False
     assert desk.get(result.get("ticket_id", "")) is None
+
+
+def test_T4_reason_priorities_use_the_documented_defaults() -> None:
+    from copilot.tickets import REASONS
+
+    assert REASONS == {
+        "not_found": "normal",
+        "asked_for_human": "normal",
+        "refund_review": "high",
+        "safety": "urgent",
+        "legal": "high",
+        "chat_flagged": "high",
+        "tool_error": "normal",
+    }
+
+
+@pytest.mark.parametrize(
+    "phrase",
+    [
+        "human",
+        "real person",
+        "talk to someone",
+        "talk to a person",
+        "customer care",
+        "manager",
+        "agent se baat",
+        "insaan se baat",
+        "kisi se baat",
+        "banday se baat",
+    ],
+)
+def test_T5_detects_person_request_phrases_case_and_whitespace_insensitively(
+    phrase: str,
+) -> None:
+    from copilot.tickets import detect_handover
+
+    varied_phrase = "  ".join(word.upper() for word in phrase.split())
+
+    assert detect_handover(f"Please, {varied_phrase} now.") == "asked_for_human"
+
+
+def test_T4_safety_precedes_legal_and_human_handover() -> None:
+    from copilot.tickets import detect_handover
+
+    assert detect_handover("I was injured. I will sue; connect me to a manager.") == "safety"
+
+
+def test_R22_legal_precedes_human_request() -> None:
+    from copilot.tickets import detect_handover
+
+    assert detect_handover("I will sue. Let me talk to a manager.") == "legal"
+
+
+def test_T4_legal_and_safety_words_map_to_required_reasons() -> None:
+    from copilot.tickets import detect_handover
+
+    assert detect_handover("I will take this to court.") == "legal"
+    assert detect_handover("The appliance gave me an electric shock.") == "safety"
+    assert detect_handover("Where is my delivery?") is None
+
+
+def test_T4_ticket_priority_is_at_least_the_reason_default(tmp_path: Path) -> None:
+    desk = TicketDesk(db_path=tmp_path / "tickets.sqlite")
+
+    safety = desk.create("C-101", "safety", "An item caused an injury.", priority="low")
+    other = desk.create("C-101", "not_found", "Please help.", priority="urgent")
+
+    assert safety["ok"] is True
+    assert other["ok"] is True
+    assert desk.get(safety["ticket_id"])["priority"] == "urgent"
+    assert desk.get(other["ticket_id"])["priority"] == "urgent"
+
+
+def test_T7_same_customer_order_reuses_open_ticket_and_adds_note(tmp_path: Path) -> None:
+    desk = TicketDesk(db_path=tmp_path / "tickets.sqlite")
+    first = desk.create(
+        "C-101",
+        "not_found",
+        "Please check this delivery.",
+        order_id="QB-1001",
+    )
+    duplicate = desk.create(
+        "C-101",
+        "tool_error",
+        "A second delivery follow-up.",
+        order_id="QB-1001",
+    )
+
+    assert first["ok"] is True
+    assert duplicate == {
+        "ok": True,
+        "ticket_id": first["ticket_id"],
+        "status": "open",
+        "existing": True,
+    }
+    ticket = desk.get(first["ticket_id"])
+    assert "A second delivery follow-up." in ticket["internal_note"]
+    assert len(desk.open_tickets()) == 1
+
+
+def test_T7_without_order_reuses_open_ticket_for_same_customer_and_reason(
+    tmp_path: Path,
+) -> None:
+    desk = TicketDesk(db_path=tmp_path / "tickets.sqlite")
+    first = desk.create("C-101", "asked_for_human", "Please call me.")
+    duplicate = desk.create("C-101", "asked_for_human", "I still need a person.")
+    different_reason = desk.create("C-101", "tool_error", "The search failed.")
+
+    assert duplicate["ticket_id"] == first["ticket_id"]
+    assert duplicate["existing"] is True
+    assert different_reason["ticket_id"] != first["ticket_id"]
+
+
+def test_T7_deduplication_is_scoped_to_customer_and_open_status(tmp_path: Path) -> None:
+    desk = TicketDesk(db_path=tmp_path / "tickets.sqlite")
+    first = desk.create("C-101", "not_found", "Check my order.", order_id="QB-1001")
+    other_customer = desk.create(
+        "C-102",
+        "not_found",
+        "Check my order.",
+        order_id="QB-1001",
+    )
+    assert desk.set_status(first["ticket_id"], "resolved")["ok"] is True
+    reopened_request = desk.create(
+        "C-101",
+        "not_found",
+        "A later follow-up.",
+        order_id="QB-1001",
+    )
+
+    assert other_customer["ticket_id"] != first["ticket_id"]
+    assert reopened_request["ticket_id"] != first["ticket_id"]
