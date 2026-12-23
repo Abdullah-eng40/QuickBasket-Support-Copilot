@@ -9,6 +9,7 @@ from pathlib import Path
 from typing import Any, Callable
 
 from copilot.safety import mask_pii
+from copilot.store import Store
 
 
 REASONS = {
@@ -441,3 +442,65 @@ class TicketDesk:
                 ticket.get("created_at", ""),
             ),
         )
+
+
+def approve_refund_ticket(
+    desk: TicketDesk,
+    store: Store,
+    ticket_id: str,
+) -> dict[str, Any]:
+    """Recheck Store refund eligibility before paying and resolving a ticket."""
+    ticket = desk.get(ticket_id)
+    if ticket is None:
+        return {"ok": False, "error": "Ticket not found."}
+    if ticket.get("reason") != "refund_review" or not isinstance(ticket.get("refund"), dict):
+        return {"ok": False, "error": "Ticket is not a refund review."}
+    status = ticket.get("status")
+    if "resolved" not in MOVES.get(status, set()):
+        return {"ok": False, "error": f"Cannot approve a refund ticket in {status} status."}
+
+    refund_details = ticket["refund"]
+    order_id = ticket.get("order_id")
+    sku = refund_details.get("sku")
+    reason = refund_details.get("refund_reason")
+    if not all(isinstance(value, str) and value for value in (order_id, sku, reason)):
+        return {"ok": False, "error": "Refund ticket is missing required order, SKU, or reason details."}
+
+    result = store.issue_refund(order_id, sku, reason)
+    if not result.get("success"):
+        refusal = result.get("reason")
+        return {
+            "ok": False,
+            "error": str(refusal or "Refund is no longer eligible."),
+        }
+
+    desk.set_status(ticket_id, "resolved")
+    return {
+        "ok": True,
+        "refund_id": result["refund_id"],
+        "amount": result["amount"],
+    }
+
+
+def reject_refund_ticket(
+    desk: TicketDesk,
+    ticket_id: str,
+    reason: str,
+) -> dict[str, Any]:
+    """Save a staff rejection reason and resolve the refund ticket."""
+    ticket = desk.get(ticket_id)
+    if ticket is None:
+        return {"ok": False, "error": "Ticket not found."}
+    if ticket.get("reason") != "refund_review" or not isinstance(ticket.get("refund"), dict):
+        return {"ok": False, "error": "Ticket is not a refund review."}
+    if not isinstance(reason, str) or not reason.strip():
+        return {"ok": False, "error": "A rejection reason is required."}
+    status = ticket.get("status")
+    if "resolved" not in MOVES.get(status, set()):
+        return {"ok": False, "error": f"Cannot reject a refund ticket in {status} status."}
+
+    ticket["staff_reply"] = mask_pii(reason.strip())[:500]
+    ticket["status"] = "resolved"
+    ticket["updated_at"] = _timestamp()
+    desk._save(ticket)
+    return {"ok": True}

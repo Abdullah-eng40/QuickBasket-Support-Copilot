@@ -408,3 +408,174 @@ def test_R23_triage_and_chat_summary_are_masked_before_persistence(
 
     assert "[PHONE]" in persisted
     assert "0300-1234567" not in persisted
+
+
+def test_T8a_ineligible_customer_refund_is_refused_without_payment_or_ticket(
+    tmp_path: Path,
+) -> None:
+    from copilot.customer_agent import CustomerContext, build_customer_tools
+    from copilot.store import Store
+    from types import SimpleNamespace
+
+    store = Store()
+    desk = TicketDesk(db_path=tmp_path / "tickets.sqlite")
+    customers = {"C-101": {"order_ids": ["QB-1004"]}}
+    tools = {tool.name: tool for tool in build_customer_tools(store, desk, object(), customers)}
+    runtime = SimpleNamespace(context=CustomerContext(customer_id="C-101"))
+
+    result = tools["request_refund"].func(
+        order_id="QB-1004",
+        sku="H-301",
+        reason="damaged",
+        runtime=runtime,
+    )
+
+    assert result["result"] == "refused"
+    assert "Refund window has passed" in result["message"]
+    assert store.refunds == []
+    assert desk.open_tickets() == []
+
+
+def test_T8b_eligible_customer_refund_of_one_thousand_is_paid_once(
+    tmp_path: Path,
+) -> None:
+    from copilot.customer_agent import CustomerContext, build_customer_tools
+    from copilot.store import Store
+    from types import SimpleNamespace
+
+    store = Store()
+    desk = TicketDesk(db_path=tmp_path / "tickets.sqlite")
+    customers = {"C-101": {"order_ids": ["QB-1001"]}}
+    tools = {tool.name: tool for tool in build_customer_tools(store, desk, object(), customers)}
+    runtime = SimpleNamespace(context=CustomerContext(customer_id="C-101"))
+
+    first = tools["request_refund"].func(
+        order_id="QB-1001",
+        sku="F-104",
+        reason="damaged",
+        runtime=runtime,
+    )
+    second = tools["request_refund"].func(
+        order_id="QB-1001",
+        sku="F-104",
+        reason="damaged",
+        runtime=runtime,
+    )
+
+    assert first == {"result": "paid", "refund_id": "RF-0001", "amount": 1000}
+    assert second["result"] == "refused"
+    assert len(store.refunds) == 1
+    assert desk.open_tickets() == []
+
+
+def test_T8c_eligible_customer_refund_over_one_thousand_creates_review_ticket(
+    tmp_path: Path,
+) -> None:
+    from copilot.customer_agent import CustomerContext, build_customer_tools
+    from copilot.store import Store
+    from types import SimpleNamespace
+
+    store = Store()
+    desk = TicketDesk(db_path=tmp_path / "tickets.sqlite")
+    customers = {"C-101": {"order_ids": ["QB-1001"]}}
+    tools = {tool.name: tool for tool in build_customer_tools(store, desk, object(), customers)}
+    runtime = SimpleNamespace(context=CustomerContext(customer_id="C-101"))
+
+    result = tools["request_refund"].func(
+        order_id="QB-1001",
+        sku="G-201",
+        reason="damaged",
+        runtime=runtime,
+    )
+
+    assert result["result"] == "ticket"
+    assert result["amount"] == 1900
+    assert store.refunds == []
+    ticket = desk.get(result["ticket_id"])
+    assert ticket["reason"] == "refund_review"
+    assert ticket["refund"]["sku"] == "G-201"
+    assert ticket["refund"]["amount"] == 1900
+
+
+def test_T11c_staff_approval_rechecks_store_rules_before_paying(
+    tmp_path: Path,
+) -> None:
+    from copilot.store import Store
+    from copilot.tickets import approve_refund_ticket
+
+    store = Store()
+    desk = TicketDesk(db_path=tmp_path / "tickets.sqlite")
+    result = desk.create(
+        "C-101",
+        "refund_review",
+        "Review refund.",
+        category="refund",
+        order_id="QB-1001",
+        refund={"sku": "F-104", "amount": 1000, "refund_reason": "damaged"},
+    )
+
+    approved = approve_refund_ticket(desk, store, result["ticket_id"])
+
+    assert approved == {"ok": True, "refund_id": "RF-0001", "amount": 1000}
+    assert store.refunds[0]["sku"] == "F-104"
+    assert desk.get(result["ticket_id"])["status"] == "resolved"
+
+
+def test_T11c_staff_approval_refuses_item_that_became_ineligible(
+    tmp_path: Path,
+) -> None:
+    from copilot.store import Store
+    from copilot.tickets import approve_refund_ticket
+
+    store = Store()
+    prior_refund = store.issue_refund("QB-1001", "F-104", "damaged")
+    assert prior_refund["success"] is True
+    desk = TicketDesk(db_path=tmp_path / "tickets.sqlite")
+    ticket = desk.create(
+        "C-101",
+        "refund_review",
+        "Review duplicate refund.",
+        category="refund",
+        order_id="QB-1001",
+        refund={"sku": "F-104", "amount": 1000, "refund_reason": "damaged"},
+    )
+
+    result = approve_refund_ticket(desk, store, ticket["ticket_id"])
+
+    assert result["ok"] is False
+    assert "already been refunded" in result["error"]
+    assert len(store.refunds) == 1
+    assert desk.get(ticket["ticket_id"])["status"] == "open"
+
+
+def test_T11d_staff_rejection_saves_reason_and_resolves_refund_ticket(
+    tmp_path: Path,
+) -> None:
+    from copilot.tickets import reject_refund_ticket
+
+    desk = TicketDesk(db_path=tmp_path / "tickets.sqlite")
+    ticket = desk.create(
+        "C-101",
+        "refund_review",
+        "Review refund.",
+        category="refund",
+        refund={"sku": "F-104", "amount": 1000, "refund_reason": "damaged"},
+    )
+
+    result = reject_refund_ticket(desk, ticket["ticket_id"], "Item is outside the policy.")
+
+    assert result == {"ok": True}
+    saved = desk.get(ticket["ticket_id"])
+    assert saved["status"] == "resolved"
+    assert saved["staff_reply"] == "Item is outside the policy."
+
+
+def test_T13_customer_tools_do_not_expose_staff_refund_or_status_actions() -> None:
+    from copilot.customer_agent import CUSTOMER_TOOL_NAMES, build_customer_tools
+
+    tools = build_customer_tools(object(), object(), object(), {})
+
+    assert [tool.name for tool in tools] == CUSTOMER_TOOL_NAMES
+    assert not {"approve_refund_ticket", "reject_refund_ticket", "set_status"} & {
+        tool.name for tool in tools
+    }
