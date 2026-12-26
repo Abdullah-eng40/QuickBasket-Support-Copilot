@@ -10,7 +10,8 @@ from langchain_core.messages import AIMessage, HumanMessage, ToolMessage
 from langgraph.types import Command
 
 from copilot.agent import build_agent
-from copilot.config import get_model
+from copilot.config import get_embeddings, get_model, get_vector_client
+from copilot.knowledge import build_index
 from copilot.logs import summarize_logs
 from copilot.store import Store
 
@@ -132,10 +133,16 @@ def _logs(last: int | None) -> None:
         print(f"{timestamp} [{level}] {event} chat={chat_id} {rendered_details}")
 
 
+def _rebuild_index() -> None:
+    result = build_index(get_vector_client(), get_embeddings())
+    print(f"Indexed {result['pages']} pages and {result['chunks']} chunks.")
+
+
 def main(argv: Sequence[str] | None = None) -> None:
     parser = argparse.ArgumentParser(prog="copilot")
     subparsers = parser.add_subparsers(dest="command", required=True)
     subparsers.add_parser("chat", help="start an interactive support chat")
+    subparsers.add_parser("rebuild-index", help="rebuild the Pinecone help center index")
     logs_parser = subparsers.add_parser("logs", help="summarize recent support activity")
     logs_parser.add_argument("--last", type=int, help="show this many most recent log entries")
     args = parser.parse_args(argv)
@@ -143,6 +150,8 @@ def main(argv: Sequence[str] | None = None) -> None:
         _chat()
     elif args.command == "logs":
         _logs(args.last)
+    elif args.command == "rebuild-index":
+        _rebuild_index()
 
 
 if __name__ == "__main__":

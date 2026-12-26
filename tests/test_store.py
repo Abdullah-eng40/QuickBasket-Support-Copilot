@@ -361,3 +361,44 @@ def test_R18_each_store_starts_with_its_own_empty_tickets_and_refunds() -> None:
 
     assert second_store.tickets == []
     assert second_store.refunds == []
+
+
+def test_X3_store_restores_refunds_and_phase_one_tickets_after_restart(tmp_path: Any) -> None:
+    from copilot.store import Store
+
+    database_path = tmp_path / "store.sqlite"
+    first_store = Store(db_path=database_path)
+    refund = first_store.issue_refund("QB-1001", "F-104", "damaged")
+    ticket = first_store.create_ticket(
+        "Please check my delivery.",
+        "delivery_problem",
+        "high",
+        "QB-1001",
+    )
+
+    reopened_store = Store(db_path=database_path)
+
+    assert refund["success"] is True
+    assert ticket["success"] is True
+    assert reopened_store.refunds == [
+        {key: value for key, value in refund.items() if key != "success"}
+    ]
+    assert reopened_store.tickets == [
+        {key: value for key, value in ticket.items() if key != "success"}
+    ]
+    assert reopened_store.check_refund("QB-1001", "F-104", "damaged")["eligible"] is False
+    next_refund = reopened_store.issue_refund("QB-1008", "H-301", "damaged")
+    assert next_refund["refund_id"] == "RF-0002"
+
+
+def test_X3_store_without_database_path_keeps_isolated_memory_state() -> None:
+    from copilot.store import Store
+
+    first_store = Store()
+    second_store = Store()
+
+    _issue_refund(first_store, "QB-1001", "F-104", "damaged")
+    _create_ticket(first_store, "A support request")
+
+    assert second_store.refunds == []
+    assert second_store.tickets == []
