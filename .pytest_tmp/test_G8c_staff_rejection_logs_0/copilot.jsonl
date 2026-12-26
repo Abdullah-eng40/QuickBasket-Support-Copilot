@@ -1,0 +1,3 @@
+{"time": "2026-12-26T04:53:42.205930+00:00", "level": "INFO", "event": "message_in", "chat_id": "approval", "message": "Refund the damaged kettle in QB-1003."}
+{"time": "2026-12-26T04:53:42.214176+00:00", "level": "INFO", "event": "approval", "chat_id": "approval", "decision": "reject", "reason": "Outside policy", "tool": "issue_refund"}
+{"time": "2026-12-26T04:53:42.227094+00:00", "level": "INFO", "event": "message_out", "chat_id": "approval", "message": "I cannot issue that refund."}

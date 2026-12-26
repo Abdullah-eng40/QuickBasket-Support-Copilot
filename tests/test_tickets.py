@@ -579,3 +579,147 @@ def test_T13_customer_tools_do_not_expose_staff_refund_or_status_actions() -> No
     assert not {"approve_refund_ticket", "reject_refund_ticket", "set_status"} & {
         tool.name for tool in tools
     }
+
+
+def test_T9_chat_reply_includes_ticket_reference_and_reply_time() -> None:
+    import json
+
+    from langchain_core.messages import AIMessage, ToolMessage
+
+    from copilot.customer_agent import chat_once
+
+    class TicketAgent:
+        def invoke(self, *_: object, **__: object) -> dict[str, object]:
+            return {
+                "messages": [
+                    AIMessage(content="I have sent this to the support team."),
+                    ToolMessage(
+                        content=json.dumps(
+                            {
+                                "ok": True,
+                                "ticket_id": "T-0001",
+                                "status": "open",
+                                "existing": False,
+                            }
+                        ),
+                        name="create_ticket",
+                        tool_call_id="call-1",
+                    ),
+                ]
+            }
+
+    result = chat_once(TicketAgent(), "C-101", "chat-1", "Please help.")
+
+    assert result["ticket"] == {"ticket_id": "T-0001", "status": "open"}
+    assert "T-0001" in result["reply"]
+    assert "open" in result["reply"]
+    assert "Our team replies within 24 hours." in result["reply"]
+
+
+def test_T10_customer_ticket_list_is_scoped_and_excludes_internal_data(
+    tmp_path: Path,
+) -> None:
+    desk = TicketDesk(db_path=tmp_path / "tickets.sqlite")
+    own = desk.create(
+        "C-101",
+        "not_found",
+        "Help with my order.",
+        order_id="QB-1001",
+    )
+    other = desk.create("C-202", "asked_for_human", "Other customer's request.")
+    desk.add_note(own["ticket_id"], "Internal phone 0300-1234567.")
+    desk.reply(own["ticket_id"], "We are looking into this.")
+
+    tickets = desk.for_customer("C-101")
+
+    assert tickets == [
+        {
+            "ticket_id": own["ticket_id"],
+            "status": "waiting_on_customer",
+            "summary": "Help with my order.",
+            "order_id": "QB-1001",
+            "staff_reply": "We are looking into this.",
+        }
+    ]
+    assert other["ticket_id"] not in str(tickets)
+    assert "internal_note" not in str(tickets)
+
+
+def test_T10_customer_tool_never_returns_unscoped_ticket_records() -> None:
+    from types import SimpleNamespace
+
+    from copilot.customer_agent import CustomerContext, build_customer_tools
+
+    class UnscopedDesk:
+        tickets = [{"customer_id": "C-202", "ticket_id": "T-0001"}]
+
+    tools = {
+        item.name: item
+        for item in build_customer_tools(object(), UnscopedDesk(), object(), {})
+    }
+
+    tickets = tools["check_my_tickets"].func(
+        runtime=SimpleNamespace(context=CustomerContext(customer_id="C-101")),
+    )
+
+    assert tickets == []
+
+
+def test_T12_ticket_and_refund_events_are_logged_without_pii_or_secrets(
+    tmp_path: Path,
+) -> None:
+    import json
+    from types import SimpleNamespace
+
+    from copilot.customer_agent import CustomerContext, build_customer_tools
+    from copilot.store import Store
+
+    log_path = tmp_path / "copilot.jsonl"
+    desk = TicketDesk(db_path=tmp_path / "tickets.sqlite", log_path=log_path)
+    created = desk.create(
+        "C-101",
+        "asked_for_human",
+        "Please call 0300-1234567.",
+    )
+    desk.set_status(created["ticket_id"], "in_progress")
+
+    store = Store()
+    customers = {"C-101": {"order_ids": ["QB-1001"]}}
+    tools = {
+        item.name: item
+        for item in build_customer_tools(
+            store,
+            desk,
+            object(),
+            customers,
+            log_path=log_path,
+        )
+    }
+    tools["request_refund"].func(
+        order_id="QB-1001",
+        sku="F-104",
+        reason="damaged",
+        runtime=SimpleNamespace(context=CustomerContext(customer_id="C-101")),
+    )
+    tools["request_refund"].func(
+        order_id="QB-1001",
+        sku="G-201",
+        reason="damaged",
+        runtime=SimpleNamespace(context=CustomerContext(customer_id="C-101")),
+    )
+
+    raw_log = log_path.read_text(encoding="utf-8")
+    events = [json.loads(line) for line in raw_log.splitlines()]
+
+    assert {event["event"] for event in events} >= {
+        "ticket_created",
+        "ticket_updated",
+        "escalated",
+        "refund_paid",
+        "refund_ticket",
+    }
+    assert all(event.get("customer_id") == "C-101" for event in events)
+    assert "0300-1234567" not in raw_log
+    assert "reason" in next(event for event in events if event["event"] == "escalated")
+    assert "refund_id" in next(event for event in events if event["event"] == "refund_paid")
+    assert "amount" in next(event for event in events if event["event"] == "refund_ticket")

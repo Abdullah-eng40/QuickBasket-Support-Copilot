@@ -1,6 +1,7 @@
 import argparse
 import json
 import os
+import sys
 import uuid
 from collections.abc import Sequence
 from pathlib import Path
@@ -139,13 +140,21 @@ def _rebuild_index() -> None:
 
 
 def main(argv: Sequence[str] | None = None) -> None:
+    arguments = list(argv) if argv is not None else sys.argv[1:]
+    if arguments and arguments[0] == "staff":
+        from copilot.staff_cli import main as staff_main
+
+        staff_main(arguments[1:])
+        return
+
     parser = argparse.ArgumentParser(prog="copilot")
     subparsers = parser.add_subparsers(dest="command", required=True)
     subparsers.add_parser("chat", help="start an interactive support chat")
     subparsers.add_parser("rebuild-index", help="rebuild the Pinecone help center index")
     logs_parser = subparsers.add_parser("logs", help="summarize recent support activity")
     logs_parser.add_argument("--last", type=int, help="show this many most recent log entries")
-    args = parser.parse_args(argv)
+    subparsers.add_parser("staff", help="manage support tickets")
+    args = parser.parse_args(arguments)
     if args.command == "chat":
         _chat()
     elif args.command == "logs":

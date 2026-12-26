@@ -1,0 +1,3 @@
+{"time": "2026-12-26T04:53:42.992356+00:00", "level": "INFO", "event": "message_in", "chat_id": "6628a961-e892-40c6-8bda-5d6ec5ea9ef2", "message": "Refund the damaged kettle in QB-1003."}
+{"time": "2026-12-26T04:53:43.005158+00:00", "level": "INFO", "event": "approval", "chat_id": "6628a961-e892-40c6-8bda-5d6ec5ea9ef2", "decision": "reject", "reason": "Outside policy", "tool": "issue_refund"}
+{"time": "2026-12-26T04:53:43.020189+00:00", "level": "INFO", "event": "message_out", "chat_id": "6628a961-e892-40c6-8bda-5d6ec5ea9ef2", "message": "I cannot issue that refund."}

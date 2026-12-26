@@ -1,0 +1,2 @@
+{"time": "2026-12-26T04:53:40.908831+00:00", "level": "INFO", "event": "refund_paid", "chat_id": "C-101:g17", "customer_id": "C-101", "refund_id": "RF-0001", "amount": 200}
+{"time": "2026-12-26T04:53:40.917735+00:00", "level": "INFO", "event": "refund_paid", "chat_id": "C-101:g17", "customer_id": "C-101", "refund_id": "RF-0002", "amount": 200}

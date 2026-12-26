@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 import json
+import os
 import re
 import sqlite3
 import string
@@ -8,6 +9,7 @@ from datetime import datetime, timezone
 from pathlib import Path
 from typing import Any, Callable
 
+from copilot.logs import log_event
 from copilot.safety import mask_pii
 from copilot.store import Store
 
@@ -213,8 +215,14 @@ class TicketDesk:
         self,
         db_path: str | Path = ":memory:",
         triage_fn: Callable[[str], dict[str, Any]] | None = None,
+        log_path: str | Path | None = None,
     ) -> None:
         self._triage_fn = triage_fn
+        self._log_path = (
+            log_path
+            if log_path is not None
+            else os.getenv("COPILOT_LOG_PATH", "logs/copilot.jsonl")
+        )
         selected_path = str(db_path)
         if selected_path != ":memory:":
             Path(selected_path).parent.mkdir(parents=True, exist_ok=True)
@@ -295,6 +303,7 @@ class TicketDesk:
             existing["internal_note"] = "\n".join(part for part in (prior_note, note) if part)[:1000]
             existing["updated_at"] = created_at
             self._save(existing)
+            self._log("ticket_updated", existing, status=existing["status"])
             return {
                 "ok": True,
                 "ticket_id": existing["ticket_id"],
@@ -323,6 +332,13 @@ class TicketDesk:
         if safe_refund is not None:
             ticket["refund"] = safe_refund
         self._save(ticket)
+        self._log(
+            "ticket_created",
+            ticket,
+            reason=reason,
+            priority=selected_priority,
+        )
+        self._log("escalated", ticket, reason=reason)
         return {
             "ok": True,
             "ticket_id": ticket_id,
@@ -394,6 +410,15 @@ class TicketDesk:
                 ),
             )
 
+    def _log(self, event: str, ticket: dict[str, Any], **fields: Any) -> None:
+        log_event(
+            event,
+            f"ticket:{ticket['ticket_id']}",
+            customer_id=ticket["customer_id"],
+            **fields,
+            log_path=self._log_path,
+        )
+
     def get(self, ticket_id: str) -> dict[str, Any] | None:
         row = self._database.execute(
             "SELECT payload FROM tickets WHERE ticket_id = ?",
@@ -415,6 +440,26 @@ class TicketDesk:
         ticket["status"] = status
         ticket["updated_at"] = _timestamp()
         self._save(ticket)
+        self._log("ticket_updated", ticket, status=status)
+        return {"ok": True}
+
+    def reply(self, ticket_id: str, text: str) -> dict[str, Any]:
+        """Save a masked staff reply and move the ticket to waiting on the customer."""
+        ticket = self.get(ticket_id)
+        if ticket is None:
+            return {"ok": False, "error": "Ticket not found."}
+        if not isinstance(text, str) or not text.strip():
+            return {"ok": False, "error": "Staff reply cannot be empty."}
+        if "waiting_on_customer" not in MOVES[ticket["status"]]:
+            return {
+                "ok": False,
+                "error": f"Cannot reply to a ticket in {ticket['status']} status.",
+            }
+        ticket["staff_reply"] = mask_pii(text.strip())[:500]
+        ticket["status"] = "waiting_on_customer"
+        ticket["updated_at"] = _timestamp()
+        self._save(ticket)
+        self._log("ticket_updated", ticket, status=ticket["status"])
         return {"ok": True}
 
     def add_note(self, ticket_id: str, text: str) -> dict[str, Any]:
@@ -426,7 +471,20 @@ class TicketDesk:
         ticket["internal_note"] = "\n".join(part for part in (prior_note, note) if part)[:1000]
         ticket["updated_at"] = _timestamp()
         self._save(ticket)
+        self._log("ticket_updated", ticket, status=ticket["status"])
         return {"ok": True}
+
+    def for_customer(self, customer_id: str) -> list[dict[str, Any]]:
+        """Return only the customer-visible fields for that customer's tickets."""
+        rows = self._database.execute(
+            "SELECT payload FROM tickets WHERE customer_id = ? ORDER BY rowid",
+            (customer_id,),
+        ).fetchall()
+        visible_fields = ("ticket_id", "status", "summary", "order_id", "staff_reply")
+        return [
+            {field: ticket.get(field) for field in visible_fields}
+            for ticket in (json.loads(row["payload"]) for row in rows)
+        ]
 
     def open_tickets(self) -> list[dict[str, Any]]:
         rows = self._database.execute(
@@ -475,6 +533,12 @@ def approve_refund_ticket(
         }
 
     desk.set_status(ticket_id, "resolved")
+    desk._log(
+        "refund_paid",
+        ticket,
+        refund_id=result["refund_id"],
+        amount=result["amount"],
+    )
     return {
         "ok": True,
         "refund_id": result["refund_id"],
@@ -503,4 +567,5 @@ def reject_refund_ticket(
     ticket["status"] = "resolved"
     ticket["updated_at"] = _timestamp()
     desk._save(ticket)
+    desk._log("ticket_updated", ticket, status=ticket["status"])
     return {"ok": True}
