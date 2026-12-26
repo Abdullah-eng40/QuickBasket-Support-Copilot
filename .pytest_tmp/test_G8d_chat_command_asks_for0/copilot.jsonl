@@ -1,0 +1,4 @@
+{"time": "2026-12-26T04:53:42.922397+00:00", "level": "INFO", "event": "message_in", "chat_id": "328ec055-9f0f-471f-a6a2-fe598a6cb1ee", "message": "Refund the damaged kettle in QB-1003."}
+{"time": "2026-12-26T04:53:42.934741+00:00", "level": "INFO", "event": "approval", "chat_id": "328ec055-9f0f-471f-a6a2-fe598a6cb1ee", "decision": "approve", "reason": "", "tool": "issue_refund", "inputs": {"order_id": "QB-1003", "sku": "E-401", "reason": "damaged"}}
+{"time": "2026-12-26T04:53:42.935369+00:00", "level": "INFO", "event": "tool_call", "chat_id": "328ec055-9f0f-471f-a6a2-fe598a6cb1ee", "tool": "issue_refund", "inputs": {"order_id": "QB-1003", "sku": "E-401", "reason": "damaged"}, "success": true, "duration_ms": 1}
+{"time": "2026-12-26T04:53:42.944220+00:00", "level": "INFO", "event": "message_out", "chat_id": "328ec055-9f0f-471f-a6a2-fe598a6cb1ee", "message": "The refund was approved."}

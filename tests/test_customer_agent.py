@@ -198,10 +198,10 @@ def test_A6_chat_once_uses_customer_and_chat_scoped_thread_context() -> None:
 
     class FakeAgent:
         def __init__(self) -> None:
-            self.calls: list[tuple[dict, dict]] = []
+            self.calls: list[tuple[dict, dict, object]] = []
 
-        def invoke(self, payload: dict, config: dict) -> dict:
-            self.calls.append((payload, config))
+        def invoke(self, payload: dict, config: dict, context: object = None) -> dict:
+            self.calls.append((payload, config, context))
             return {"messages": [AIMessage(content="Scoped reply.")]}
 
     agent = FakeAgent()
@@ -209,7 +209,7 @@ def test_A6_chat_once_uses_customer_and_chat_scoped_thread_context() -> None:
 
     assert result["reply"] == "Scoped reply."
     assert agent.calls[0][1]["configurable"]["thread_id"] == "C-101:chat-1"
-    assert agent.calls[0][1]["context"].customer_id == "C-101"
+    assert agent.calls[0][2].customer_id == "C-101"
 
 
 def test_A5_search_tool_result_is_returned_as_a_source() -> None:
@@ -218,7 +218,7 @@ def test_A5_search_tool_result_is_returned_as_a_source() -> None:
     from copilot.customer_agent import chat_once
 
     class FakeAgent:
-        def invoke(self, payload: dict, config: dict) -> dict:
+        def invoke(self, payload: dict, config: dict, context: object = None) -> dict:
             return {
                 "messages": [
                     AIMessage(content="Answer"),
@@ -241,7 +241,7 @@ def test_A9_chat_once_returns_ticket_from_this_message_only() -> None:
     from copilot.customer_agent import chat_once
 
     class FakeAgent:
-        def invoke(self, payload: dict, config: dict) -> dict:
+        def invoke(self, payload: dict, config: dict, context: object = None) -> dict:
             return {
                 "messages": [
                     AIMessage(content="A ticket was created."),

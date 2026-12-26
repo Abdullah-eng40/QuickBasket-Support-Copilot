@@ -2,19 +2,24 @@ from __future__ import annotations
 
 import os
 import secrets
-from typing import Any
+import time
+from collections import defaultdict
+from pathlib import Path
+from typing import Any, Callable
 
-from fastapi import FastAPI, Header, HTTPException
+from fastapi import Depends, FastAPI, Header, HTTPException
 from fastapi.middleware.cors import CORSMiddleware
 from pydantic import BaseModel
 
-from copilot.customer_agent import (
-    build_customer_agent,
-    chat_once,
-    check_login,
-    load_customers,
-)
+from copilot.customer_agent import build_customer_agent, chat_once, check_login
 from copilot.logs import log_event
+
+
+_WRONG_LOGIN_DETAIL = "Wrong customer ID or digits."
+_RATE_LIMIT_WINDOW_SECONDS = 600.0
+_MAX_MESSAGES_PER_WINDOW = 20
+_MAX_WRONG_LOGINS_PER_WINDOW = 5
+_LOCKOUT_SECONDS = 600.0
 
 
 class LoginRequest(BaseModel):
@@ -49,158 +54,184 @@ def create_app(
         allow_headers=["*"],
     )
 
-    if customers is None:
-        customers = load_customers()
-
-    if store is None:
-        from copilot.store import Store
-
-        store = Store()
-    if search is None:
-        from copilot.knowledge import HelpSearch
-
-        search = HelpSearch()
-    if desk is None:
-        desk = _InMemoryDesk()
-    if model is None:
-        from copilot.config import get_model
-
-        model = get_model()
-
-    try:
-        agent = build_customer_agent(
-            model,
-            store,
-            desk,
-            search,
-            customers,
-            log_path=log_path,
-        )
-    except Exception:
-        agent = None
-
     sessions: dict[str, str] = {}
+    message_times: dict[str, list[float]] = defaultdict(list)
+    failed_logins: dict[str, list[float]] = defaultdict(list)
+    locked_until: dict[str, float] = {}
+    agent_holder: dict[str, Any] = {}
+    desk_holder: dict[str, Any] = {}
 
-    def _log(event: str, customer_id: str, level: str = "INFO", **fields: Any) -> None:
-        log_event(
-            event,
-            customer_id,
-            level=level,
-            log_path=log_path,
-            customer_id=customer_id,
-            **fields,
-        )
+    def _get_desk() -> Any:
+        if "desk" not in desk_holder:
+            desk_holder["desk"] = desk() if callable(desk) else desk
+        return desk_holder["desk"]
 
-    def _customer_from_authorization(authorization: str | None) -> str:
-        if not authorization or not authorization.startswith("Bearer "):
-            raise HTTPException(status_code=401, detail="Not authenticated.")
-        token = authorization[7:].strip()
-        customer_id = sessions.get(token)
-        if customer_id is None:
-            raise HTTPException(status_code=401, detail="Not authenticated.")
-        return customer_id
+    def _get_agent() -> Any:
+        if "agent" not in agent_holder:
+            resolved_model = model() if callable(model) else model
+            resolved_store = store() if callable(store) else store
+            resolved_desk = _get_desk()
+            resolved_search = search() if callable(search) else search
+            agent_holder["agent"] = build_customer_agent(
+                model=resolved_model,
+                store=resolved_store,
+                desk=resolved_desk,
+                search=resolved_search,
+                customers=customers,
+                log_path=log_path,
+            )
+        return agent_holder["agent"]
+
+    def _prune(timestamps: list[float], now: float, window: float) -> list[float]:
+        cutoff = now - window
+        return [ts for ts in timestamps if ts > cutoff]
+
+    def _require_customer(authorization: str | None = Header(default=None)) -> tuple[str, str]:
+        token = _extract_bearer_token(authorization)
+        if token is None or token not in sessions:
+            raise HTTPException(status_code=401, detail="Authentication required.")
+        return token, sessions[token]
 
     @app.get("/api/health")
-    def health() -> dict[str, str]:
-        return {"status": "ok"}
+    def health() -> dict[str, bool]:
+        return {"ok": True}
 
     @app.post("/api/login")
-    def login(request: LoginRequest) -> dict[str, str]:
-        if not check_login(customers or {}, request.customer_id, request.last4):
-            _log("login", request.customer_id, "WARNING", ok=False)
-            raise HTTPException(status_code=401, detail="Wrong customer ID or digits.")
-        customer = (customers or {})[request.customer_id]
+    def login(payload: LoginRequest) -> dict[str, str]:
+        customer_id = payload.customer_id.strip()
+        now = clock()
+
+        lock_expiry = locked_until.get(customer_id)
+        if lock_expiry is not None:
+            if now < lock_expiry:
+                raise HTTPException(
+                    status_code=429,
+                    detail="Too many failed login attempts. Please try again in 10 minutes.",
+                )
+            del locked_until[customer_id]
+
+        if not check_login(customers, customer_id, payload.last4):
+            recent = _prune(failed_logins[customer_id], now, _RATE_LIMIT_WINDOW_SECONDS)
+            recent.append(now)
+            failed_logins[customer_id] = recent
+            if len(recent) >= _MAX_WRONG_LOGINS_PER_WINDOW:
+                locked_until[customer_id] = now + _LOCKOUT_SECONDS
+                failed_logins[customer_id] = []
+                raise HTTPException(
+                    status_code=429,
+                    detail="Too many failed login attempts. Please try again in 10 minutes.",
+                )
+            raise HTTPException(status_code=401, detail=_WRONG_LOGIN_DETAIL)
+
+        failed_logins.pop(customer_id, None)
         token = secrets.token_urlsafe(32)
-        sessions[token] = request.customer_id
-        _log("login", request.customer_id, ok=True)
+        sessions[token] = customer_id
+        log_event(
+            "customer_login",
+            f"login:{customer_id}",
+            log_path=log_path,
+            customer_id=customer_id,
+        )
+        customer = customers.get(customer_id, {})
         return {
             "token": token,
-            "customer_id": request.customer_id,
-            "name": str(customer.get("name", "")),
+            "customer_id": customer_id,
+            "name": str(customer.get("name", customer_id)),
         }
 
     @app.post("/api/logout")
-    def logout(authorization: str | None = Header(default=None)) -> dict[str, bool]:
-        customer_id = _customer_from_authorization(authorization)
-        token = authorization[7:].strip()
+    def logout(auth: tuple[str, str] = Depends(_require_customer)) -> dict[str, bool]:
+        token, customer_id = auth
         sessions.pop(token, None)
-        _log("logout", customer_id, ok=True)
+        log_event(
+            "customer_logout",
+            f"logout:{customer_id}",
+            log_path=log_path,
+            customer_id=customer_id,
+        )
         return {"ok": True}
 
     @app.post("/api/chat")
     def chat(
-        request: ChatRequest,
-        authorization: str | None = Header(default=None),
+        payload: ChatRequest,
+        auth: tuple[str, str] = Depends(_require_customer),
     ) -> dict[str, Any]:
-        customer_id = _customer_from_authorization(authorization)
-        if agent is None:
-            response = {
-                "chat_id": request.chat_id,
+        _token, customer_id = auth
+        now = clock()
+        recent = _prune(message_times[customer_id], now, _RATE_LIMIT_WINDOW_SECONDS)
+        if len(recent) >= _MAX_MESSAGES_PER_WINDOW:
+            message_times[customer_id] = recent
+            raise HTTPException(
+                status_code=429,
+                detail="You have reached the limit of 20 messages in 10 minutes. Please try again shortly.",
+            )
+        recent.append(now)
+        message_times[customer_id] = recent
+
+        try:
+            result = chat_once(_get_agent(), customer_id, payload.chat_id, payload.message)
+        except Exception:
+            result = {
                 "reply": "Sorry, I could not complete that request. Please let me create a support ticket for our team.",
                 "sources": [],
                 "ticket": None,
             }
-        else:
-            response = chat_once(agent, customer_id, request.chat_id, request.message)
-        _log("message_in", customer_id, message=request.message)
-        _log("message_out", customer_id, message=response["reply"])
+
+        log_event(
+            "customer_chat",
+            f"{customer_id}:{payload.chat_id}",
+            log_path=log_path,
+            customer_id=customer_id,
+            has_ticket=result.get("ticket") is not None,
+        )
         return {
-            "chat_id": request.chat_id,
-            "reply": response["reply"],
-            "sources": response["sources"],
-            "ticket": response["ticket"],
+            "chat_id": payload.chat_id,
+            "reply": result["reply"],
+            "sources": result["sources"],
+            "ticket": result["ticket"],
         }
 
     @app.get("/api/tickets")
-    def tickets(
-        authorization: str | None = Header(default=None),
-    ) -> dict[str, Any]:
-        customer_id = _customer_from_authorization(authorization)
-        if hasattr(desk, "for_customer"):
-            return {"tickets": desk.for_customer(customer_id)}
-        return {"tickets": []}
+    def list_tickets(auth: tuple[str, str] = Depends(_require_customer)) -> dict[str, list[dict[str, Any]]]:
+        _token, customer_id = auth
+        resolved_desk = _get_desk()
+        tickets = resolved_desk.for_customer(customer_id) if hasattr(resolved_desk, "for_customer") else []
+        return {"tickets": tickets}
 
-    app.state.sessions = sessions
-    app.state.customer_agent = agent
     return app
 
 
-class _InMemoryDesk:
-    """Small desk fallback for applications without a Feature 6 TicketDesk."""
+def create_default_app() -> FastAPI:
+    """Create the default FastAPI app with lazy model/service initialization."""
+    from copilot.config import get_model
+    from copilot.customer_agent import load_customers
+    from copilot.store import Store
 
-    def __init__(self) -> None:
-        self._tickets: dict[str, list[dict[str, Any]]] = {}
+    customers_path = Path("data/customers.json")
+    customers = load_customers(customers_path) if customers_path.exists() else {}
+    frontend_origin = os.getenv("FRONTEND_ORIGIN", "http://localhost:3000")
 
-    def create(
-        self,
-        customer_id: str,
-        reason: str,
-        summary: str,
-        category: str = "other",
-        priority: str | None = None,
-        order_id: str | None = None,
-        chat_summary: str = "",
-        refund: dict[str, Any] | None = None,
-    ) -> dict[str, Any]:
-        ticket_id = f"T-{len(self._tickets.get(customer_id, [])) + 1:04d}"
-        ticket = {
-            "ticket_id": ticket_id,
-            "status": "open",
-            "reason": reason,
-            "summary": summary,
-            "order_id": order_id,
-        }
-        self._tickets.setdefault(customer_id, []).append(ticket)
-        return {"ok": True, "ticket_id": ticket_id, "status": "open", "existing": False}
+    def _lazy_desk() -> Any:
+        from copilot.tickets import TicketDesk
 
-    def for_customer(self, customer_id: str) -> list[dict[str, Any]]:
-        return [
-            {
-                "ticket_id": ticket["ticket_id"],
-                "status": ticket["status"],
-                "summary": ticket["summary"],
-                "order_id": ticket["order_id"],
-                "staff_reply": None,
-            }
-            for ticket in self._tickets.get(customer_id, [])
-        ]
+        return TicketDesk()
+
+    def _lazy_search() -> Any:
+        try:
+            from copilot.knowledge import HelpSearch
+
+            return HelpSearch()
+        except Exception:
+            return None
+
+    return create_app(
+        model=get_model,
+        store=Store,
+        desk=_lazy_desk,
+        search=_lazy_search,
+        customers=customers,
+        frontend_origin=frontend_origin,
+    )
+
+
+app = create_default_app()

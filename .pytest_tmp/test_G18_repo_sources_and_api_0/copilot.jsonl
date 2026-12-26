@@ -1,0 +1,2 @@
+{"time": "2026-12-26T04:53:41.227885+00:00", "level": "INFO", "event": "customer_login", "chat_id": "login:C-101", "customer_id": "C-101"}
+{"time": "2026-12-26T04:53:41.306913+00:00", "level": "INFO", "event": "customer_chat", "chat_id": "C-101:sec", "customer_id": "C-101", "has_ticket": false}

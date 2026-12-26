@@ -1,0 +1,198 @@
+<!doctype html>
+<html lang="en" data-api-base-url="http://localhost:8000">
+  <head>
+    <meta charset="utf-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1">
+    <meta name="theme-color" content="#f5f7f1">
+    <title>QuickBasket Customer Care</title>
+    <link rel="stylesheet" href="./styles.css">
+    <script src="./app.js" defer></script>
+  </head>
+  <body>
+    <header class="site-header">
+      <a class="brand" href="#" aria-label="QuickBasket customer care home">
+        <span class="brand__mark" aria-hidden="true">
+          <svg viewBox="0 0 32 32" focusable="false">
+            <path d="M7 12h18l-2 14H9L7 12Z"></path>
+            <path d="M12 12a4 4 0 0 1 8 0"></path>
+            <path d="M12 18v3m8-3v3"></path>
+          </svg>
+        </span>
+        <span class="brand__name">QuickBasket</span>
+        <span class="brand__divider" aria-hidden="true"></span>
+        <span class="brand__section">Customer care</span>
+      </a>
+      <span class="site-header__note">
+        <span class="status-dot" aria-hidden="true"></span>
+        Here to help
+      </span>
+    </header>
+
+    <main class="page-shell">
+      <section class="welcome-panel" aria-label="QuickBasket support">
+        <div class="welcome-panel__eyebrow">
+          <span class="eyebrow-line" aria-hidden="true"></span>
+          YOUR BASKET, BACK ON TRACK
+        </div>
+        <h1>Good support<br>is always <span>close by.</span></h1>
+        <p class="welcome-panel__copy">
+          Get help with an order, find an answer, or talk to our team. Sign in
+          with your QuickBasket details to get started.
+        </p>
+        <div class="support-points">
+          <div class="support-point">
+            <span class="support-point__icon" aria-hidden="true">01</span>
+            <span>Help with your orders and deliveries</span>
+          </div>
+          <div class="support-point">
+            <span class="support-point__icon" aria-hidden="true">02</span>
+            <span>Clear answers from our help center</span>
+          </div>
+          <div class="support-point">
+            <span class="support-point__icon" aria-hidden="true">03</span>
+            <span>A real person when you need one</span>
+          </div>
+        </div>
+        <div class="welcome-note">
+          <span class="welcome-note__spark" aria-hidden="true">✳</span>
+          <p>Your account details stay private and are only used to help you.</p>
+        </div>
+      </section>
+
+      <section class="support-card" aria-label="Customer support chat">
+        <div id="login-view" class="login-view">
+          <div class="card-heading">
+            <span class="card-heading__icon" aria-hidden="true">QB</span>
+            <div>
+              <p class="card-heading__overline">QUICKBASKET SUPPORT</p>
+              <h2>Welcome back</h2>
+            </div>
+          </div>
+          <p class="card-intro">Sign in to get help with your account and orders.</p>
+
+          <form id="login-form" class="form-stack">
+            <label class="field-label" for="customer-id">Customer ID</label>
+            <input
+              id="customer-id"
+              name="customer_id"
+              type="text"
+              autocomplete="off"
+              placeholder="For example, C-101"
+              maxlength="40"
+              required
+            >
+            <label class="field-label field-label--spaced" for="last4">Last 4 digits of your phone</label>
+            <div class="phone-input">
+              <span class="phone-input__prefix" aria-hidden="true">••••</span>
+              <input
+                id="last4"
+                name="last4"
+                type="password"
+                inputmode="numeric"
+                autocomplete="new-password"
+                pattern="[0-9]{4}"
+                maxlength="4"
+                placeholder="0000"
+                aria-describedby="login-error"
+                required
+              >
+            </div>
+            <p id="login-error" class="form-error" role="alert" hidden></p>
+            <button id="login-button" class="button button--primary button--full" type="submit">
+              <span>Continue to support</span>
+              <span class="button__arrow" aria-hidden="true">→</span>
+            </button>
+          </form>
+
+          <p class="privacy-note">
+            <svg viewBox="0 0 16 16" aria-hidden="true" focusable="false">
+              <path d="M4.5 7V5a3.5 3.5 0 0 1 7 0v2m-8 0h9v7h-9V7Z"></path>
+            </svg>
+            Your information is protected
+          </p>
+        </div>
+
+        <div id="chat-view" class="chat-view" hidden>
+          <div class="chat-header">
+            <div class="chat-header__identity">
+              <span class="chat-avatar" aria-hidden="true">QB</span>
+              <div>
+                <h2>QuickBasket care</h2>
+                <p><span class="status-dot" aria-hidden="true"></span> Ready to help</p>
+              </div>
+            </div>
+            <div class="chat-header__actions">
+              <button id="my-tickets-button" class="button button--quiet" type="button">
+                My tickets
+              </button>
+              <button id="new-chat" class="icon-button" type="button" aria-label="Start a new chat" title="New chat">
+                <svg viewBox="0 0 20 20" aria-hidden="true" focusable="false">
+                  <path d="M10 4v12M4 10h12"></path>
+                </svg>
+              </button>
+              <button id="logout" class="icon-button" type="button" aria-label="Log out" title="Log out">
+                <svg viewBox="0 0 20 20" aria-hidden="true" focusable="false">
+                  <path d="M8 4H4v12h4m3-3 3-3-3-3m3 3H7"></path>
+                </svg>
+              </button>
+            </div>
+          </div>
+
+          <section id="tickets-panel" class="tickets-panel" aria-labelledby="tickets-title" hidden>
+            <div class="tickets-panel__heading">
+              <div>
+                <p class="card-heading__overline">YOUR SUPPORT HISTORY</p>
+                <h3 id="tickets-title">My tickets</h3>
+              </div>
+              <button id="close-tickets" class="icon-button" type="button" aria-label="Close tickets">
+                <svg viewBox="0 0 20 20" aria-hidden="true" focusable="false">
+                  <path d="m5 5 10 10M15 5 5 15"></path>
+                </svg>
+              </button>
+            </div>
+            <div id="ticket-list" class="ticket-list" aria-live="polite"></div>
+          </section>
+
+          <div id="conversation" class="conversation" role="log" aria-live="polite" aria-relevant="additions">
+          </div>
+          <div id="typing-indicator" class="typing-indicator" aria-live="polite" hidden>
+            <span class="typing-indicator__dots" aria-hidden="true"><i></i><i></i><i></i></span>
+            <span>QuickBasket care is typing</span>
+          </div>
+          <p id="chat-error" class="chat-error" role="alert" hidden></p>
+
+          <div class="chat-footer">
+            <button id="talk-to-person" class="button button--outline" type="button">
+              <svg viewBox="0 0 20 20" aria-hidden="true" focusable="false">
+                <path d="M4 5.5A2.5 2.5 0 0 1 6.5 3h7A2.5 2.5 0 0 1 16 5.5v5a2.5 2.5 0 0 1-2.5 2.5H9l-4 3v-4.3A2.5 2.5 0 0 1 4 9.5v-4Z"></path>
+              </svg>
+              Talk to a person
+            </button>
+            <form id="chat-form" class="composer">
+              <label class="visually-hidden" for="message-input">Your message</label>
+              <textarea
+                id="message-input"
+                name="message"
+                rows="1"
+                maxlength="4000"
+                placeholder="Ask us anything about QuickBasket..."
+                required
+              ></textarea>
+              <button id="send-button" class="send-button" type="submit" aria-label="Send message" title="Send message">
+                <svg viewBox="0 0 20 20" aria-hidden="true" focusable="false">
+                  <path d="m3 10 14-7-4.5 14-2.7-5.3L3 10Zm6.8 1.7L17 3"></path>
+                </svg>
+              </button>
+            </form>
+            <p class="composer-hint">QuickBasket support can make mistakes. Check important order details.</p>
+          </div>
+        </div>
+      </section>
+    </main>
+
+    <footer class="site-footer">
+      <span>QuickBasket Customer Care</span>
+      <span>Your conversations stay private</span>
+    </footer>
+  </body>
+</html>

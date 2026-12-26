@@ -6,13 +6,13 @@ A terminal support assistant for QuickBasket staff. It uses store fixtures to lo
 
 - [x] Project setup and store tools
 - [x] Support chat agent and activity logs
-- [ ] Guardrails and evaluations (in progress)
-- [ ] Bonus: ticket triage
-- [ ] Bonus: client change card
-- [ ] Bonus: backend (FastAPI)
-- [ ] Bonus: frontend
-- [ ] Bonus: tracing (LangSmith)
-- [ ] Bonus: GitHub test check
+- [x] Guardrails and evaluations
+- [x] Bonus: ticket triage
+- [x] Bonus: client change card
+- [x] Bonus: backend (FastAPI)
+- [x] Customer web chat UI
+- [x] Bonus: tracing (LangSmith)
+- [x] Bonus: GitHub test check
 
 ## Setup
 
@@ -31,9 +31,23 @@ Copy-Item .env.example .env
 python -m copilot.cli chat
 python -m copilot.cli logs
 python -m copilot.cli logs --last 20
+python -m copilot.cli staff tickets
 ```
 
 Enter `new` during chat to start a separate conversation, or `exit` to quit.
+
+## Customer web chat preview
+
+The static customer UI is in `web/`. Preview it with:
+
+```powershell
+python -m http.server 3000 --directory web
+```
+
+Open `http://localhost:3000`. The UI uses the API origin configured by
+`data-api-base-url` in `web/index.html` (default: `http://localhost:8000`).
+The customer API module is not present yet, so sign-in and chat require that
+backend to be implemented and running.
 
 ## Tests
 
