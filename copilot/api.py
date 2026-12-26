@@ -32,28 +32,23 @@ class ChatRequest(BaseModel):
     message: str
 
 
-def _extract_bearer_token(authorization: str | None) -> str | None:
-    if not authorization or not authorization.startswith("Bearer "):
-        return None
-    token = authorization[len("Bearer ") :].strip()
-    return token or None
-
-
 def create_app(
-    model: Any,
-    store: Any,
-    desk: Any,
-    search: Any,
-    customers: dict[str, dict[str, Any]],
-    frontend_origin: str = "http://localhost:5173",
-    log_path: str | Path = "logs/copilot.jsonl",
-    clock: Callable[[], float] = time.monotonic,
+    model: Any | None = None,
+    store: Any | None = None,
+    desk: Any | None = None,
+    search: Any | None = None,
+    customers: dict[str, dict[str, Any]] | None = None,
+    log_path: str = "logs/copilot.jsonl",
+    frontend_origin: str | None = None,
+    max_messages: int | None = None,
 ) -> FastAPI:
-    """Create the customer-facing FastAPI application."""
-    app = FastAPI(title="QuickBasket Customer Support API")
+    """Create the authenticated customer FastAPI application."""
+    app = FastAPI(title="QuickBasket Customer Support")
+
+    origin = frontend_origin or os.getenv("FRONTEND_ORIGIN", "http://localhost:3000")
     app.add_middleware(
         CORSMiddleware,
-        allow_origins=[frontend_origin],
+        allow_origins=[origin],
         allow_credentials=True,
         allow_methods=["*"],
         allow_headers=["*"],
