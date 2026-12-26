@@ -5,4 +5,4 @@
 - [x] **3. Embedding/vector setup** (P3, P4). Done when: config factories and `rag` diagnostic work with the configured provider; fake/memory helpers remain offline.
 - [x] **4. Help loading and chunking** (K1, K2). Done when: all supplied pages load and chunks preserve the required metadata, size, and overlap.
 - [x] **5. Index rebuild and search** (K3 to K8). Done when: idempotent rebuild, ranked top-three results, cutoff, and graceful failure tests pass.
-- [ ] **6. Rebuild CLI and regression check** (K5, P7). Done when: command prints stable counts and all Phase 1 plus Feature 4 tests pass.
+- [x] **6. Rebuild CLI and regression check** (K5, P7). Done when: command prints stable counts and all Phase 1 plus Feature 4 tests pass.
